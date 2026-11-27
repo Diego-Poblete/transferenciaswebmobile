@@ -2,10 +2,10 @@
 
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
+  OPERATORS_SHEET_NAME: "Operadores",
   SPREADSHEET_PROPERTY: "TRANSFERENCIAS_SPREADSHEET_ID",
   PUBLIC_URL: "https://diego-poblete.github.io/transferenciaswebmobile/",
-  OPERATOR_EMAIL: "dapm18@gmail.com",
-  OPERATOR_WHATSAPP: "56956546097",
+  DEFAULT_OPERATOR: Object.freeze({ email: "dapm18@gmail.com", phone: "+56956546097" }),
   TIME_ZONE: "America/Santiago",
   SPREAD_PERCENT: 0,
   RATE_URL: "https://open.er-api.com/v6/latest/",
@@ -23,6 +23,7 @@ const HEADERS = [
 ];
 
 const STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
+const OPERATOR_HEADERS = ["Correo electrónico", "WhatsApp"];
 const COLUMN = Object.freeze({ ID: 1, DATE: 2, STATUS: 3, CONFIRM_WHATSAPP: 4, FINAL_WHATSAPP: 5 });
 const COUNTRIES = Object.freeze({
   CL: { name: "Chile", currency: "CLP" },
@@ -47,6 +48,7 @@ function instalarTriggers() {
     const sheet = prepareSheet_(spreadsheet);
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
     sheet.getRange(2, COLUMN.STATUS, sheet.getMaxRows() - 1, 1).setDataValidation(statusValidation_());
+    prepareOperatorsSheet_(spreadsheet);
     PropertiesService.getScriptProperties().setProperty(CONFIG.SPREADSHEET_PROPERTY, spreadsheet.getId());
 
     const installed = ScriptApp.getProjectTriggers().some((trigger) =>
@@ -146,7 +148,7 @@ function reintentarCorreosDeFilaActiva() {
   withLock_(() => {
     const order = readOrder_(sheet, index);
     if (!ID_PATTERN.test(order.id)) throw new Error("La fila seleccionada no tiene un ID de solicitud.");
-    sendPendingEmails_(sheet, index, order, readNote_(sheet, index));
+    sendPendingEmails_(sheet, index, order, readNote_(sheet, index), true);
   });
 }
 
@@ -184,6 +186,41 @@ function prepareSheet_(spreadsheet) {
     throw new Error("Revisa el orden y los nombres de los encabezados A–X de Solicitudes.");
   }
   return sheet;
+}
+
+function prepareOperatorsSheet_(spreadsheet) {
+  const name = CONFIG.OPERATORS_SHEET_NAME;
+  const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  const header = sheet.getRange(1, 1, 1, OPERATOR_HEADERS.length);
+  if (sheet.getLastRow() === 0) {
+    const { email, phone } = CONFIG.DEFAULT_OPERATOR;
+    sheet.getRange("A:B").setNumberFormat("@");
+    header.setValues([OPERATOR_HEADERS]).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.getRange(2, 1, 1, OPERATOR_HEADERS.length).setValues([[email, sheetText_(phone)]]);
+    sheet.setFrozenRows(1);
+  } else if (!header.getValues()[0].every((label, index) => label === OPERATOR_HEADERS[index])) {
+    throw new Error("Los encabezados de Operadores deben ser Correo electrónico y WhatsApp.");
+  }
+  return sheet;
+}
+
+function readOperators_(spreadsheet) {
+  const sheet = prepareOperatorsSheet_(spreadsheet);
+  const count = sheet.getLastRow() - 1;
+  if (count < 1) return [];
+  const operators = new Map();
+  const rows = sheet.getRange(2, 1, count, OPERATOR_HEADERS.length).getValues();
+  rows.forEach(([rawEmail, rawPhone], index) => {
+    const email = String(rawEmail).trim().toLowerCase();
+    const digits = String(rawPhone).replace(/[\s().-]/g, "").replace(/^\+/, "");
+    if (!email && !rawPhone) return;
+    if (!EMAIL_PATTERN.test(email) || !/^[1-9]\d{6,14}$/.test(digits)) {
+      console.warn(`Revisa el correo y el WhatsApp en la fila ${index + 2} de Operadores.`);
+      return;
+    }
+    if (!operators.has(email)) operators.set(email, { email, phone: "+" + digits });
+  });
+  return Array.from(operators.values());
 }
 
 function getSheet_() {
@@ -435,16 +472,48 @@ function linkFromColumn_(sheet, index, column) {
   return links[column === COLUMN.CONFIRM_WHATSAPP ? 0 : 1];
 }
 
-function sendPendingEmails_(sheet, index, order, note) {
-  if (note.requestKey) {
-    sendOnce_(sheet, index, note, "operatorReceived", () =>
-      emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP)));
+function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
+  const completed = order.status === STATUSES[2];
+  const pendingReceived = (note.requestKey || retryExisting) && !note.operatorReceived;
+  const pendingCompleted = completed && !note.operatorCompleted;
+  let operators = [];
+  if (pendingReceived || pendingCompleted) {
+    try {
+      operators = readOperators_(sheet.getParent());
+    } catch (error) {
+      console.error(`Revisa la pestaña Operadores. ${error.message}`);
+    }
   }
 
-  if (order.status === STATUSES[2]) {
+  if (pendingReceived) {
+    sendOperatorEmails_(sheet, index, note, "operatorReceived", operators, (operator) =>
+      emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP), operator));
+  }
+  if (completed) {
     sendOnce_(sheet, index, note, "clientCompleted", () => emailClientCompleted_(order));
-    sendOnce_(sheet, index, note, "operatorCompleted", () =>
-      emailOperatorCompleted_(order, linkFromColumn_(sheet, index, COLUMN.FINAL_WHATSAPP)));
+  }
+  if (pendingCompleted) {
+    sendOperatorEmails_(sheet, index, note, "operatorCompleted", operators, (operator) =>
+      emailOperatorCompleted_(order, linkFromColumn_(sheet, index, COLUMN.FINAL_WHATSAPP), operator));
+  }
+}
+
+function sendOperatorEmails_(sheet, index, note, event, operators, send) {
+  if (!operators.length) {
+    console.warn(`Aviso pendiente para la fila ${index} de Solicitudes. Agrega un operador válido.`);
+    return;
+  }
+  const deliveryKey = (operator) => event + ":" + operator.email;
+  for (const operator of operators) {
+    sendOnce_(sheet, index, note, deliveryKey(operator), () => send(operator));
+  }
+  if (operators.every((operator) => note[deliveryKey(operator)])) {
+    note[event] = new Date().toISOString();
+    try {
+      saveNote_(sheet, index, note);
+    } catch {
+      console.error(`No se pudo guardar el estado de los avisos en la fila ${index}.`);
+    }
   }
 }
 
@@ -461,7 +530,7 @@ function sendOnce_(sheet, index, note, key, send) {
   }
 }
 
-function emailOperatorReceived_(order, link) {
+function emailOperatorReceived_(order, link, operator) {
   const sent = money_(order.originAmount, order.originCurrency);
   const subject = `Nueva Solicitud ${order.id} - ${sent} a ${order.destinationCountry}`;
   const sections = [
@@ -483,8 +552,8 @@ function emailOperatorReceived_(order, link) {
       ["Tipo de cuenta", order.accountType], ["Cuenta", order.accountNumber], ["Correo", order.recipientEmail]
     ]]
   ];
-  sendEmail_(CONFIG.OPERATOR_EMAIL, subject, "Nueva solicitud de transferencia",
-    `Revisa los datos y coordina el pago con el remitente desde tu WhatsApp +${CONFIG.OPERATOR_WHATSAPP}.`, sections,
+  sendEmail_(operator.email, subject, "Nueva solicitud de transferencia",
+    `Revisa los datos y coordina el pago con el remitente desde tu WhatsApp ${operator.phone}.`, sections,
     { label: "Confirmar datos al cliente por WhatsApp", url: link, color: "#087744" });
 }
 
@@ -500,9 +569,9 @@ function emailClientCompleted_(order) {
     order.recipientEmail);
 }
 
-function emailOperatorCompleted_(order, link) {
-  sendEmail_(CONFIG.OPERATOR_EMAIL, `Transferencia lista ${order.id} - Aviso por WhatsApp`,
-    "Transferencia lista para avisar", `La solicitud ${order.id} fue marcada como completada. Abre el enlace desde tu WhatsApp +${CONFIG.OPERATOR_WHATSAPP}.`, [],
+function emailOperatorCompleted_(order, link, operator) {
+  sendEmail_(operator.email, `Transferencia lista ${order.id} - Aviso por WhatsApp`,
+    "Transferencia lista para avisar", `La solicitud ${order.id} fue marcada como completada. Abre el enlace desde tu WhatsApp ${operator.phone}.`, [],
     { label: "Avisar transferencia lista por WhatsApp", url: link, color: "#087744" });
 }
 

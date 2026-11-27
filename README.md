@@ -11,7 +11,7 @@ MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados 
 
 1. Abre **Base de Datos Transferencias** con la cuenta de Google que operará el sistema. Usa `dapm18@gmail.com` si quieres que los correos también salgan desde esa cuenta.
 2. En el spreadsheet, abre **Extensiones → Apps Script**. Pega el contenido de [Code.gs](Code.gs) en el archivo de código y guarda el proyecto.
-3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X y activa el disparador instalable de edición. Si la pestaña ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
+3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X, prepara **Operadores** y activa el disparador instalable de edición. Si **Solicitudes** ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
 4. En **Activadores**, verifica que **onEditInstallable** aparezca con origen **Hoja de cálculo** y evento **Al editar**. Ejecuta la instalación desde la cuenta operadora. Los correos del activador salen desde la cuenta que lo creó. [Guía de activadores instalables](https://developers.google.com/apps-script/guides/triggers/installable)
 
 ## 2. Despliega la API
@@ -34,11 +34,20 @@ El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una pe
 
 1. Completa los tres pasos con datos ficticios y correos de prueba que controles. Para verificar la copia final, añade un segundo correo controlado en el campo del destinatario. Usa un número de WhatsApp de prueba propio si vas a abrir y enviar los mensajes.
 2. En la calculadora, cambia un país, pulsa **⇅** y comprueba que se recalculen la tasa y el monto a recibir. Si eliges la misma moneda, la tasa debe ser `1`.
-3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Comprueba que llegue a `dapm18@gmail.com` el correo de nueva solicitud y que su botón abra el mismo mensaje que la columna D.
+3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Comprueba que cada correo de **Operadores** reciba el aviso y que su botón abra el mismo mensaje que la columna D.
 4. Abre el enlace copiado en una ventana privada y consulta el código desde **Seguir envío**. Revisa que veas el mismo ID y los mismos montos.
 5. Cambia en Sheets el estado de prueba a **2 - Pago OK**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
-6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y el aviso al operador. La columna E y el aviso de Gmail deben abrir el mismo mensaje final.
-7. Abre los enlaces de operador en un dispositivo donde WhatsApp esté conectado como `+56 9 5654 6097`. Los enlaces rellenan el mensaje y el operador pulsa **Enviar** en WhatsApp.
+6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y los avisos a los operadores. La columna E y los avisos de Gmail deben abrir el mismo mensaje final.
+7. Cada operador abre su enlace en un dispositivo con WhatsApp conectado al número que figura en su correo. El enlace rellena el mensaje y el operador pulsa **Enviar** en WhatsApp.
+
+## Agrega operadores y revisa sus avisos
+
+1. Si la API ya estaba publicada, pega el [Code.gs](Code.gs) actualizado, guarda y ejecuta **instalarTriggers**. Luego publica una **Versión nueva** de la implementación existente para conservar su URL **/exec**.
+2. En **Base de Datos Transferencias**, abre la pestaña **Operadores**. La fila 1 contiene **Correo electrónico** y **WhatsApp**. El destinatario original se incluye al crear la pestaña.
+3. Para agregar uno, escribe su correo en **A** y su WhatsApp con prefijo internacional en **B**, en la primera fila libre. Hazlo directamente en la planilla. El siguiente aviso usa la lista actual sin cambiar el código ni volver a publicar.
+4. Para revisar un aviso faltante, busca primero el ID en **Solicitudes**. Si existe, busca ese ID en **Enviados** del Gmail de la cuenta que ejecuta Apps Script y en **Spam** del destinatario. Para reintentar los avisos pendientes, selecciona una celda de esa fila y ejecuta **reintentarCorreosDeFilaActiva** desde Apps Script.
+
+Cada operador recibe su propio correo al registrarse la solicitud y otro al completarse. Si un operador también va a cambiar estados, su permiso de edición se gestiona desde **Compartir** en la planilla. La nota de la columna A registra los envíos por destinatario para que un fallo de Gmail pueda reintentarse sin repetir los avisos ya registrados.
 
 ## Tasas y operación
 
