@@ -1,7 +1,7 @@
 "use strict";
 
 const CONFIG = Object.freeze({
-  GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbxzk0JUwmIxRIUAvEazdA5zdR6f-Q5w-8YcvGHghLla3moIDLvRyG51lfPAYpX6JrjIGg/exec",
+  GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   OPERATOR_WHATSAPP: "56956546097",
   SPREAD_PERCENT: 0,
   TIME_ZONE: "America/Santiago",
