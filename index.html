@@ -187,6 +187,21 @@
           </div>
 
           <div id="tracking-details" hidden>
+            <section id="payment-card" class="card rounded-2xl payment-card" aria-labelledby="payment-title" hidden>
+              <h2 id="payment-title">Confirmación de pago</h2>
+              <p id="payment-description">Cuando hayas hecho el pago, envía el comprobante para que el operador verifique el abono.</p>
+              <form id="receipt-form" class="receipt-form" hidden>
+                <label class="field" for="receipt-file">Comprobante de pago</label>
+                <input id="receipt-file" class="text-base min-h-[48px]" type="file"
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" aria-describedby="receipt-help" required>
+                <p id="receipt-help">JPG, PNG o PDF de hasta 3 MB.</p>
+                <button id="receipt-submit" class="button button-primary min-h-[48px]" type="submit">Subir comprobante</button>
+              </form>
+              <p id="receipt-link-hint" hidden>Abre el enlace original de la solicitud para subir un archivo.</p>
+              <a id="receipt-whatsapp" class="button button-whatsapp min-h-[48px]" href="https://wa.me/56956546097"
+                target="_blank" rel="noopener noreferrer">Enviar comprobante por WhatsApp</a>
+              <p id="receipt-message" class="tracking-message" role="status" hidden></p>
+            </section>
             <div class="success-banner" id="success-banner" hidden>
               <span class="success-check" aria-hidden="true">✓</span>
               <p><strong>Transferencia completada</strong><span>El dinero ya fue enviado al destinatario.</span></p>
@@ -196,15 +211,15 @@
               <ol class="timeline">
                 <li class="timeline-step">
                   <span class="node-icon" aria-hidden="true"></span>
-                  <div><h3>1. Solicitud Recibida OK</h3><p class="node-description"></p></div>
+                  <div><h3>1. Solicitud recibida</h3><p class="node-description"></p></div>
                 </li>
                 <li class="timeline-step">
                   <span class="node-icon" aria-hidden="true"></span>
-                  <div><h3>2. Pago Confirmado OK</h3><p class="node-description"></p></div>
+                  <div><h3>2. Pago confirmado</h3><p class="node-description"></p></div>
                 </li>
                 <li class="timeline-step">
                   <span class="node-icon" aria-hidden="true"></span>
-                  <div><h3>3. Transferencia Enviada OK</h3><p class="node-description"></p></div>
+                  <div><h3>3. Transferencia enviada</h3><p class="node-description"></p></div>
                 </li>
               </ol>
             </section>

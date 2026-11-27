@@ -3,6 +3,10 @@
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   OPERATORS_SHEET_NAME: "Operadores",
+  RECEIPTS_SHEET_NAME: "Comprobantes",
+  RECEIPTS_FOLDER_NAME: "Transferencias Express · Comprobantes",
+  RECEIPTS_FOLDER_PROPERTY: "TRANSFERENCIAS_RECEIPTS_FOLDER_ID",
+  RECEIPT_MAX_BYTES: 3 * 1024 * 1024,
   SPREADSHEET_PROPERTY: "TRANSFERENCIAS_SPREADSHEET_ID",
   PUBLIC_URL: "https://diego-poblete.github.io/transferenciaswebmobile/",
   DEFAULT_OPERATOR: Object.freeze({ email: "dapm18@gmail.com", phone: "+56956546097" }),
@@ -22,8 +26,10 @@ const HEADERS = [
   "Destinatario Tipo Cuenta", "Destinatario N° Cuenta", "Destinatario Email"
 ];
 
-const STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
+const STATUSES = ["1 - Solicitud recibida", "2 - Pago confirmado", "3 - Transferencia enviada"];
+const LEGACY_STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
 const OPERATOR_HEADERS = ["Correo electrónico", "WhatsApp"];
+const RECEIPT_HEADERS = ["ID Solicitud", "Fecha y Hora", "Comprobante"];
 const COLUMN = Object.freeze({ ID: 1, DATE: 2, STATUS: 3, CONFIRM_WHATSAPP: 4, FINAL_WHATSAPP: 5 });
 const COUNTRIES = Object.freeze({
   CL: { name: "Chile", currency: "CLP" },
@@ -47,8 +53,11 @@ function instalarTriggers() {
   withLock_(() => {
     const sheet = prepareSheet_(spreadsheet);
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
-    sheet.getRange(2, COLUMN.STATUS, sheet.getMaxRows() - 1, 1).setDataValidation(statusValidation_());
+    migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
+    prepareReceiptsSheet_(spreadsheet);
+    const receiptsFolder = getReceiptsFolder_();
+    console.info("Carpeta de comprobantes en Drive: " + receiptsFolder.getUrl());
     PropertiesService.getScriptProperties().setProperty(CONFIG.SPREADSHEET_PROPERTY, spreadsheet.getId());
 
     const installed = ScriptApp.getProjectTriggers().some((trigger) =>
@@ -61,7 +70,13 @@ function instalarTriggers() {
 
 function doPost(event) {
   try {
-    const payload = parseRequest_(event);
+    const { payload, length } = parseRequest_(event);
+    if (payload.action === "uploadReceipt") return json_(uploadReceipt_(payload));
+    if (length > 8192 || typeof payload.requestKey !== "string" || !KEY_PATTERN.test(payload.requestKey) ||
+        (payload.receiptToken !== undefined &&
+          (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)))) {
+      invalid_("El código de solicitud es inválido.");
+    }
     const sheet = getSheet_();
 
     // Verifica los reintentos antes de consultar tasas, incluso si el día ya cambió.
@@ -94,9 +109,10 @@ function doPost(event) {
       order.date = new Date();
       order.status = STATUSES[0];
       const note = { requestKey: payload.requestKey };
+      if (payload.receiptToken) note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
       writeOrder_(sheet, index, order, note);
       sendPendingEmails_(sheet, index, order, note);
-      return publicOrder_(order);
+      return publicOrder_(order, note);
     }));
   } catch (error) {
     return json_(apiError_(error));
@@ -111,7 +127,7 @@ function doGet(event) {
     const sheet = getSheet_();
     const index = findRow_(sheet, id);
     return json_(index
-      ? publicOrder_(readOrder_(sheet, index))
+      ? publicOrder_(readOrder_(sheet, index), readNote_(sheet, index))
       : failure_("NOT_FOUND", "La solicitud no existe."));
   } catch (error) {
     return json_(apiError_(error));
@@ -130,8 +146,21 @@ function onEditInstallable(event) {
     const last = Math.min(range.getLastRow(), sheet.getLastRow());
     for (let index = first; index <= last; index += 1) {
       const order = readOrder_(sheet, index);
-      if (ID_PATTERN.test(order.id) && order.status === STATUSES[2]) {
-        sendPendingEmails_(sheet, index, order, readNote_(sheet, index));
+      if (!ID_PATTERN.test(order.id)) continue;
+      const note = readNote_(sheet, index);
+      if (order.status === STATUSES[1] && !note.paymentConfirmedAt) {
+        note.paymentConfirmedAt = new Date().toISOString();
+        saveNote_(sheet, index, note);
+      } else if (order.status === STATUSES[0] && note.paymentConfirmedAt) {
+        delete note.paymentConfirmedAt;
+        saveNote_(sheet, index, note);
+      } else if (order.status === STATUSES[2]) {
+        if (note.receiptTokenHash && !note.paymentConfirmedAt) {
+          sheet.getRange(index, COLUMN.STATUS).setValue(STATUSES[0]);
+          sheet.getParent().toast("Marca Pago confirmado antes de marcar Transferencia enviada.", "Transferencias Express");
+          continue;
+        }
+        sendPendingEmails_(sheet, index, order, note);
       }
     }
   });
@@ -171,6 +200,21 @@ function statusValidation_() {
     .requireValueInList(STATUSES, true)
     .setAllowInvalid(false)
     .build();
+}
+
+function migrateStatuses_(sheet) {
+  const rows = sheet.getMaxRows() - 1;
+  const states = sheet.getRange(2, COLUMN.STATUS, rows, 1);
+  states.setDataValidation(statusValidation_());
+  if (sheet.getLastRow() < 2) return;
+  const usedStates = sheet.getRange(2, COLUMN.STATUS, sheet.getLastRow() - 1, 1);
+  LEGACY_STATUSES.forEach((status, index) => {
+    usedStates.createTextFinder(status).matchEntireCell(true).matchCase(true).replaceAllWith(STATUSES[index]);
+  });
+}
+
+function normalizeStatus_(status) {
+  return STATUSES[LEGACY_STATUSES.indexOf(status)] || status;
 }
 
 function prepareSheet_(spreadsheet) {
@@ -223,6 +267,90 @@ function readOperators_(spreadsheet) {
   return Array.from(operators.values());
 }
 
+function prepareReceiptsSheet_(spreadsheet) {
+  const name = CONFIG.RECEIPTS_SHEET_NAME;
+  const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  const header = sheet.getRange(1, 1, 1, RECEIPT_HEADERS.length);
+  if (sheet.getLastRow() === 0) {
+    header.setValues([RECEIPT_HEADERS]).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  } else if (!header.getValues()[0].every((label, index) => label === RECEIPT_HEADERS[index])) {
+    throw new Error("Revisa los encabezados de la pestaña Comprobantes.");
+  }
+  return sheet;
+}
+
+function getReceiptsFolder_() {
+  const properties = PropertiesService.getScriptProperties();
+  const id = properties.getProperty(CONFIG.RECEIPTS_FOLDER_PROPERTY);
+  if (id) return DriveApp.getFolderById(id);
+  const folder = DriveApp.createFolder(CONFIG.RECEIPTS_FOLDER_NAME);
+  properties.setProperty(CONFIG.RECEIPTS_FOLDER_PROPERTY, folder.getId());
+  return folder;
+}
+
+function receiptTokenHash_(token) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)
+    .map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
+}
+
+function uploadReceipt_(payload) {
+  if (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)) {
+    return failure_("INVALID_RECEIPT_LINK", "Usa el enlace original de la solicitud para subir el comprobante.");
+  }
+  const sheet = getSheet_();
+  return withLock_(() => {
+    const index = findRow_(sheet, payload.id);
+    const note = index ? readNote_(sheet, index) : {};
+    if (!note.receiptTokenHash || note.receiptTokenHash !== receiptTokenHash_(payload.receiptToken)) {
+      return failure_("INVALID_RECEIPT_LINK", "Usa el enlace original de la solicitud para subir el comprobante.");
+    }
+    const order = readOrder_(sheet, index);
+    if (order.status !== STATUSES[0]) {
+      return failure_("PAYMENT_CLOSED", "El pago ya avanzó de etapa. Actualiza el seguimiento.");
+    }
+    if (!note.receiptUrl) {
+      const receiptsSheet = prepareReceiptsSheet_(sheet.getParent());
+      const existing = findRow_(receiptsSheet, order.id);
+      note.receiptUrl = existing ? receiptsSheet.getRange(existing, 3).getValue() :
+        storeReceipt_(receiptsSheet, order.id, payload.fileBase64);
+      saveNote_(sheet, index, note);
+      SpreadsheetApp.flush();
+    }
+    sendPendingEmails_(sheet, index, order, note);
+    return publicOrder_(order, note);
+  });
+}
+
+function storeReceipt_(sheet, id, encoded) {
+  const maxLength = Math.ceil(CONFIG.RECEIPT_MAX_BYTES / 3) * 4;
+  if (typeof encoded !== "string" || encoded.length > maxLength || encoded.length % 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    invalid_("Adjunta una imagen JPG, PNG o un PDF de hasta 3 MB.");
+  }
+  const bytes = Utilities.base64Decode(encoded);
+  if (bytes.length < 8 || bytes.length > CONFIG.RECEIPT_MAX_BYTES) {
+    invalid_("Adjunta una imagen JPG, PNG o un PDF de hasta 3 MB.");
+  }
+  const signature = bytes.slice(0, 8).map((byte) => byte & 255).join(",");
+  const formats = [
+    { signature: "137,80,78,71,13,10,26,10", mime: "image/png", extension: "png" },
+    { signature: "255,216,255,", mime: "image/jpeg", extension: "jpg" },
+    { signature: "37,80,68,70,45,", mime: "application/pdf", extension: "pdf" }
+  ];
+  const format = formats.find((item) => signature.startsWith(item.signature));
+  if (!format) invalid_("El archivo debe ser una imagen JPG, PNG o un PDF.");
+
+  const folder = getReceiptsFolder_();
+  const name = id + "." + format.extension;
+  const existing = folder.getFilesByName(name);
+  const file = existing.hasNext() ? existing.next() : folder.createFile(Utilities.newBlob(bytes, format.mime, name));
+  const url = file.getUrl();
+  sheet.appendRow([id, new Date(), url]);
+  SpreadsheetApp.flush();
+  return url;
+}
+
 function getSheet_() {
   const id = PropertiesService.getScriptProperties().getProperty(CONFIG.SPREADSHEET_PROPERTY);
   if (!id) throw new Error("Ejecuta instalarTriggers desde el editor vinculado al spreadsheet.");
@@ -249,7 +377,7 @@ function replay_(sheet, payload) {
 
   const order = readOrder_(sheet, index);
   sendPendingEmails_(sheet, index, order, note);
-  return publicOrder_(order);
+  return publicOrder_(order, note);
 }
 
 function readNote_(sheet, index) {
@@ -293,7 +421,7 @@ function readOrder_(sheet, index) {
     originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber,
     recipientEmail] = sheet.getRange(index, 1, 1, HEADERS.length).getValues()[0];
   return {
-    id, date, status, senderName, senderDocument, senderEmail, senderPhone, originCountry,
+    id, date, status: normalizeStatus_(status), senderName, senderDocument, senderEmail, senderPhone, originCountry,
     originCurrency, originAmount, rate, destinationCountry, destinationCurrency, destinationAmount,
     originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber, recipientEmail
   };
@@ -304,11 +432,12 @@ function sheetText_(value) {
   return /^[=+@'\-]/.test(value) ? "'" + value : value;
 }
 
-function publicOrder_(order) {
+function publicOrder_(order, note = {}) {
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
+  const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
   return {
     ok: true,
-    status: order.status,
+    status: awaitingPayment ? STATUSES[0] : order.status,
     id: order.id,
     fecha: order.date instanceof Date ? order.date.toISOString() : String(order.date),
     montoOrigen: order.originAmount,
@@ -316,24 +445,25 @@ function publicOrder_(order) {
     montoDestino: order.destinationAmount,
     monedaDestino: order.destinationCurrency,
     destinatarioNombre: order.recipientName,
-    destinatarioBanco: order.recipientBank
+    destinatarioBanco: order.recipientBank,
+    ...(note.receiptTokenHash ? { comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl) } : {})
   };
 }
 
 function parseRequest_(event) {
   const body = event?.postData?.contents;
-  if (typeof body !== "string" || !body || body.length > 8192) invalid_("La solicitud está vacía o es demasiado larga.");
+  const maxLength = Math.ceil(CONFIG.RECEIPT_MAX_BYTES / 3) * 4 + 1024;
+  if (typeof body !== "string" || !body || body.length > maxLength) invalid_("La solicitud está vacía o el archivo es demasiado grande.");
   let payload;
   try {
     payload = JSON.parse(body);
   } catch {
     invalid_("La solicitud debe contener JSON válido.");
   }
-  if (!payload || typeof payload.id !== "string" || !ID_PATTERN.test(payload.id) ||
-      typeof payload.requestKey !== "string" || !KEY_PATTERN.test(payload.requestKey)) {
+  if (!payload || typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)) {
     invalid_("El código de solicitud es inválido.");
   }
-  return payload;
+  return { payload, length: body.length };
 }
 
 function validateOrder_(payload) {
@@ -475,9 +605,10 @@ function linkFromColumn_(sheet, index, column) {
 function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
   const completed = order.status === STATUSES[2];
   const pendingReceived = (note.requestKey || retryExisting) && !note.operatorReceived;
+  const pendingReceipt = note.receiptUrl && !note.operatorReceipt;
   const pendingCompleted = completed && !note.operatorCompleted;
   let operators = [];
-  if (pendingReceived || pendingCompleted) {
+  if (pendingReceived || pendingReceipt || pendingCompleted) {
     try {
       operators = readOperators_(sheet.getParent());
     } catch (error) {
@@ -488,6 +619,12 @@ function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
   if (pendingReceived) {
     sendOperatorEmails_(sheet, index, note, "operatorReceived", operators, (operator) =>
       emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP), operator));
+  }
+  if (pendingReceipt) {
+    sendOperatorEmails_(sheet, index, note, "operatorReceipt", operators, (operator) =>
+      sendEmail_(operator.email, `Comprobante de pago recibido ${order.id}`, "Comprobante pendiente de revisión",
+        `Revisa el archivo y verifica el abono. Cuando confirmes el pago, cambia la solicitud ${order.id} a ${STATUSES[1]} en Solicitudes.`,
+        [], { label: "Abrir comprobante en Drive", url: note.receiptUrl, color: "#4338ca" }));
   }
   if (completed) {
     sendOnce_(sheet, index, note, "clientCompleted", () => emailClientCompleted_(order));

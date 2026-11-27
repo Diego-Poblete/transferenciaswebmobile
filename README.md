@@ -11,7 +11,7 @@ MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados 
 
 1. Abre **Base de Datos Transferencias** con la cuenta de Google que operará el sistema. Usa `dapm18@gmail.com` si quieres que los correos también salgan desde esa cuenta.
 2. En el spreadsheet, abre **Extensiones → Apps Script**. Pega el contenido de [Code.gs](Code.gs) en el archivo de código y guarda el proyecto.
-3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X, prepara **Operadores** y activa el disparador instalable de edición. Si **Solicitudes** ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
+3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail, Drive y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X, crea las pestañas **Operadores** y **Comprobantes** si hacen falta y activa el disparador instalable de edición. Si **Solicitudes** ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
 4. En **Activadores**, verifica que **onEditInstallable** aparezca con origen **Hoja de cálculo** y evento **Al editar**. Ejecuta la instalación desde la cuenta operadora. Los correos del activador salen desde la cuenta que lo creó. [Guía de activadores instalables](https://developers.google.com/apps-script/guides/triggers/installable)
 
 ## 2. Despliega la API
@@ -34,10 +34,10 @@ El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una pe
 
 1. Completa los tres pasos con datos ficticios y correos de prueba que controles. Para verificar la copia final, añade un segundo correo controlado en el campo del destinatario. Usa un número de WhatsApp de prueba propio si vas a abrir y enviar los mensajes.
 2. En la calculadora, cambia un país, pulsa **⇅** y comprueba que se recalculen la tasa y el monto a recibir. Si eliges la misma moneda, la tasa debe ser `1`.
-3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Comprueba que cada correo de **Operadores** reciba el aviso y que su botón abra el mismo mensaje que la columna D.
+3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud recibida`. Comprueba que cada correo de **Operadores** reciba el aviso y que su botón abra el mismo mensaje que la columna D.
 4. Abre el enlace copiado en una ventana privada y consulta el código desde **Seguir envío**. Revisa que veas el mismo ID y los mismos montos.
-5. Cambia en Sheets el estado de prueba a **2 - Pago OK**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
-6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y los avisos a los operadores. La columna E y los avisos de Gmail deben abrir el mismo mensaje final.
+5. Desde el enlace original, sube un comprobante ficticio y verifica que aparezca **Comprobante en revisión**. Abre el archivo en **Comprobantes** y cambia el estado de prueba a **2 - Pago confirmado**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
+6. Cambia el estado a **3 - Transferencia enviada**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y los avisos a los operadores. La columna E y los avisos de Gmail deben abrir el mismo mensaje final.
 7. Cada operador abre su enlace en un dispositivo con WhatsApp conectado al número que figura en su correo. El enlace rellena el mensaje y el operador pulsa **Enviar** en WhatsApp.
 
 ## Agrega operadores y revisa sus avisos
@@ -48,6 +48,15 @@ El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una pe
 4. Para revisar un aviso faltante, busca primero el ID en **Solicitudes**. Si existe, busca ese ID en **Enviados** del Gmail de la cuenta que ejecuta Apps Script y en **Spam** del destinatario. Para reintentar los avisos pendientes, selecciona una celda de esa fila y ejecuta **reintentarCorreosDeFilaActiva** desde Apps Script.
 
 Cada operador recibe su propio correo al registrarse la solicitud y otro al completarse. Si un operador también va a cambiar estados, su permiso de edición se gestiona desde **Compartir** en la planilla. La nota de la columna A registra los envíos por destinatario para que un fallo de Gmail pueda reintentarse sin repetir los avisos ya registrados.
+
+## Revisa y confirma un pago
+
+1. Para activar la carga de archivos en una instalación existente, actualiza **Code.gs**, ejecuta **instalarTriggers** y concede acceso a Drive. Copia el enlace que aparece en el registro de ejecución como **Carpeta de comprobantes en Drive**. Luego publica una **Versión nueva** de la implementación web existente. El instalador convierte los tres estados anteriores a los nombres nuevos en la columna C.
+2. En Drive, mantén el acceso general de **Transferencias Express · Comprobantes** en **Restringido**. Comparte la carpeta como **Lector** con cada operador que revise archivos. Los enlaces de la pestaña **Comprobantes** y de los avisos por correo llevan a esa carpeta. [Compartir archivos de Drive](https://support.google.com/drive/answer/2494822)
+3. Tras pagar, el remitente puede subir un JPG, PNG o PDF de hasta **3 MB** desde el enlace original de una solicitud nueva. La web admite un archivo por solicitud. Para corregirlo o enviar un comprobante de una solicitud anterior, usa **Enviar comprobante por WhatsApp** y adjunta el archivo en el chat.
+4. El archivo subido deja el pago **en revisión** y genera un aviso para los operadores. El operador comprueba el abono, ya sea desde **Comprobantes** o WhatsApp, y selecciona **2 - Pago confirmado** en **Solicitudes**. Después de hacer el envío a destino, selecciona **3 - Transferencia enviada**.
+
+Los enlaces originales de solicitudes nuevas incluyen una clave para subir el comprobante. El enlace público que solo contiene el ID permite consultar el estado. Comparte el enlace original únicamente con quien deba adjuntar el archivo.
 
 ## Tasas y operación
 

@@ -21,17 +21,20 @@ const COUNTRIES = Object.freeze({
 
 const STAGES = [
   {
-    status: "1 - Solicitud OK",
+    status: "1 - Solicitud recibida",
+    legacy: "1 - Solicitud OK",
     complete: "Tus datos fueron registrados. Nuestro operador te escribirá por WhatsApp en unos minutos para confirmar los datos y coordinar el pago."
   },
   {
-    status: "2 - Pago OK",
+    status: "2 - Pago confirmado",
+    legacy: "2 - Pago OK",
     complete: "Verificamos tu transferencia de origen y preparamos el envío hacia la cuenta de destino.",
     current: "Estamos a la espera de confirmar el pago de origen.",
     pending: "Se activará cuando se registre la solicitud."
   },
   {
-    status: "3 - Transferencia OK",
+    status: "3 - Transferencia enviada",
+    legacy: "3 - Transferencia OK",
     complete: "¡Listo! El dinero fue transferido al destinatario y te enviamos la confirmación a tu correo electrónico.",
     current: "Estamos preparando el envío hacia la cuenta de destino.",
     pending: "Se activará después de confirmar el pago."
@@ -39,6 +42,8 @@ const STAGES = [
 ];
 
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
+const RECEIPT_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
+const RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const WALLET_TYPE = "Pago Móvil / PIX / Billetera";
 const $ = (id) => document.getElementById(id);
@@ -71,6 +76,8 @@ let submitting = false;
 let pendingAttempt = null;
 let trackingId = "";
 let trackingRequest = null;
+let trackingReceiptToken = "";
+let receiptRequest = null;
 
 function today() {
   const parts = Object.fromEntries(dateParts.formatToParts(new Date()).map(({ type, value }) => [type, value]));
@@ -378,11 +385,18 @@ function isConfigured() {
   return /^https:\/\/script\.google\.com\/(?:macros|a\/macros\/[^/?#]+)\/s\/[^/?#]+\/exec$/.test(CONFIG.GOOGLE_SCRIPT_URL);
 }
 
+function randomKey() {
+  return Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")).join("");
+}
+
 function buildAttempt(day) {
   const randomNumber = window.crypto.getRandomValues(new Uint32Array(1))[0] % 10000;
-  const requestKey = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0")).join("");
-  return { id: `TRF-${day.replace(/-/g, "")}-${String(randomNumber).padStart(4, "0")}`, requestKey };
+  return {
+    id: `TRF-${day.replace(/-/g, "")}-${String(randomNumber).padStart(4, "0")}`,
+    requestKey: randomKey(),
+    receiptToken: randomKey()
+  };
 }
 
 function buildPayload(attempt) {
@@ -456,8 +470,9 @@ async function registerTransfer() {
         redirect: "follow"
       });
       if (result?.ok && result.id === pendingAttempt.id && validTracking(result)) {
+        const { receiptToken } = pendingAttempt;
         resetWizard();
-        openTracking(result.id, result);
+        openTracking(result.id, result, result.comprobanteHabilitado ? receiptToken : "");
         return;
       }
       if (result?.code === "ID_CONFLICT") {
@@ -495,10 +510,11 @@ function validServerQuote(value) {
     ["live", "fallback", "local"].includes(value.source);
 }
 
-function updateLocation(id = "") {
+function updateLocation(id = "", receiptToken = "") {
   const url = new URL(window.location.href);
   if (id) url.searchParams.set("id", id);
   else url.searchParams.delete("id");
+  url.hash = receiptToken ? "comprobante=" + receiptToken : "";
   history.replaceState(null, "", url);
 }
 
@@ -509,8 +525,12 @@ function setLookupOpen(open) {
   if (open) $("lookup-id").focus();
 }
 
+function stageIndex(status) {
+  return STAGES.findIndex((stage) => stage.status === status || stage.legacy === status);
+}
+
 function validTracking(result) {
-  return STAGES.some(({ status }) => status === result.status) &&
+  return stageIndex(result.status) >= 0 &&
     [result.monedaOrigen, result.monedaDestino].every((code) => amountFormats[code]) &&
     [result.montoOrigen, result.montoDestino].every((amount) => typeof amount === "number" && Number.isFinite(amount) && amount > 0);
 }
@@ -522,7 +542,7 @@ function showTrackingMessage(message = "", error = false) {
 }
 
 function renderTracking(result) {
-  const completed = STAGES.findIndex(({ status }) => status === result.status) + 1;
+  const completed = stageIndex(result.status) + 1;
   $("tracking-origin").textContent = formatMoney(result.montoOrigen, result.monedaOrigen);
   $("tracking-destination").textContent = formatMoney(result.montoDestino, result.monedaDestino);
   $("tracking-amounts").hidden = false;
@@ -534,16 +554,107 @@ function renderTracking(result) {
     if (state === "current") node.setAttribute("aria-current", "step");
     else node.removeAttribute("aria-current");
     node.querySelector(".node-icon").textContent = state === "complete" ? "✓" : String(index + 1);
-    node.querySelector(".node-description").textContent = STAGES[index][state];
+    node.querySelector(".node-description").textContent = index === 1 && state === "current" && result.comprobanteRecibido
+      ? "Comprobante en revisión. El operador debe verificar el abono."
+      : STAGES[index][state];
   });
+  renderPayment(result, completed);
   $("copy-link").disabled = false;
   $("contact").hidden = false;
 }
 
-function openTracking(id, record = null) {
+function renderPayment(result, completed) {
+  const received = Boolean(result.comprobanteRecibido);
+  $("payment-card").hidden = completed !== 1;
+  $("receipt-form").hidden = received || !result.comprobanteHabilitado || !trackingReceiptToken;
+  $("receipt-link-hint").hidden = received || !result.comprobanteHabilitado || Boolean(trackingReceiptToken);
+  $("payment-description").textContent = received
+    ? "Comprobante recibido. El operador verificará el abono antes de confirmar el pago."
+    : "Cuando hayas hecho el pago, envía el comprobante para que el operador verifique el abono.";
+}
+
+function showReceiptMessage(message = "", error = false) {
+  const notice = $("receipt-message");
+  notice.textContent = message;
+  notice.dataset.error = String(error);
+  notice.hidden = !message;
+}
+
+function resetReceiptForm() {
+  receiptRequest?.abort();
+  receiptRequest = null;
+  $("receipt-form").reset();
+  $("receipt-submit").disabled = false;
+  $("receipt-file").disabled = false;
+  showReceiptMessage();
+}
+
+function fileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(String(reader.result).split(",", 2)[1]));
+    reader.addEventListener("error", () => reject(reader.error));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function submitReceipt(event) {
+  event.preventDefault();
+  if (receiptRequest || !trackingReceiptToken || $("receipt-form").hidden) return;
+  const input = $("receipt-file");
+  const file = input.files[0];
+  if (!file || !/\.(jpe?g|png|pdf)$/i.test(file.name) || !file.size || file.size > RECEIPT_MAX_BYTES) {
+    showReceiptMessage("Selecciona una imagen JPG, PNG o un PDF de hasta 3 MB.", true);
+    return;
+  }
+  trackingRequest?.abort();
+  const controller = new AbortController();
+  receiptRequest = controller;
+  const id = trackingId;
+  const receiptToken = trackingReceiptToken;
+  $("receipt-submit").disabled = true;
+  $("refresh").disabled = true;
+  input.disabled = true;
+  showReceiptMessage("Subiendo comprobante…");
+
+  try {
+    const fileBase64 = await fileAsBase64(file);
+    if (receiptRequest !== controller) return;
+    const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "uploadReceipt", id, receiptToken, fileBase64 }),
+      credentials: "omit",
+      redirect: "follow"
+    }, 30000, controller);
+    if (receiptRequest !== controller) return;
+    if (result?.ok && result.id === id && result.comprobanteRecibido && validTracking(result)) {
+      $("receipt-form").reset();
+      renderTracking(result);
+      showReceiptMessage();
+    } else {
+      showReceiptMessage(result?.error || "No pudimos subir el comprobante. Puedes enviarlo por WhatsApp.", true);
+    }
+  } catch {
+    if (receiptRequest === controller) {
+      showReceiptMessage("No pudimos confirmar la carga. Reintenta o envía el comprobante por WhatsApp.", true);
+    }
+  } finally {
+    if (receiptRequest === controller) {
+      receiptRequest = null;
+      $("receipt-submit").disabled = false;
+      $("refresh").disabled = false;
+      input.disabled = false;
+    }
+  }
+}
+
+function openTracking(id, record = null, receiptToken = "") {
   trackingRequest?.abort();
   trackingRequest = null;
+  resetReceiptForm();
   trackingId = id;
+  trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
   wizard.hidden = true;
   $("tracking").hidden = false;
   $("tracking-amounts").hidden = true;
@@ -560,15 +671,18 @@ function openTracking(id, record = null) {
     return;
   }
 
-  updateLocation(id);
+  updateLocation(id, trackingReceiptToken);
   const message = `Hola, acabo de registrar la solicitud ${id} en Transferencias Express.`;
   $("contact").href = `https://wa.me/${CONFIG.OPERATOR_WHATSAPP}?text=${encodeURIComponent(message)}`;
+  const receiptMessage = `Hola, adjunto el comprobante de pago de la solicitud ${id} en Transferencias Express.`;
+  $("receipt-whatsapp").href = `https://wa.me/${CONFIG.OPERATOR_WHATSAPP}?text=${encodeURIComponent(receiptMessage)}`;
   showTrackingMessage();
   if (record) renderTracking(record);
   else void refreshTracking();
 }
 
 async function refreshTracking(manual = false) {
+  if (receiptRequest) return;
   if (!isConfigured()) {
     showTrackingMessage("La consulta todavía no está habilitada. Falta conectar Google Apps Script.", true);
     return;
@@ -600,7 +714,7 @@ async function refreshTracking(manual = false) {
   } finally {
     if (trackingRequest === controller) {
       trackingRequest = null;
-      $("refresh").disabled = false;
+      $("refresh").disabled = Boolean(receiptRequest);
       $("refresh").removeAttribute("aria-busy");
     }
   }
@@ -653,7 +767,9 @@ function resetWizard() {
 function openWizard(reset = false) {
   trackingRequest?.abort();
   trackingRequest = null;
+  resetReceiptForm();
   trackingId = "";
+  trackingReceiptToken = "";
   updateLocation();
   setLookupOpen(false);
   if (reset) resetWizard();
@@ -726,13 +842,14 @@ $("lookup-form").addEventListener("submit", (event) => {
     $("lookup-id").focus();
     return;
   }
-  openTracking(id);
+  openTracking(id, null, id === trackingId ? trackingReceiptToken : "");
 });
 $("home-link").addEventListener("click", (event) => {
   event.preventDefault();
   if (!submitting) openWizard();
 });
 $("refresh").addEventListener("click", () => void refreshTracking(true));
+$("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
 $("new-request").addEventListener("click", () => openWizard(true));
 window.addEventListener("focus", refreshVisibleQuote);
@@ -742,4 +859,5 @@ document.addEventListener("visibilitychange", () => {
 setInterval(refreshVisibleQuote, 30000);
 
 const directId = new URLSearchParams(window.location.search).get("id");
-if (directId !== null) openTracking(directId.trim().toUpperCase());
+const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
+if (directId !== null) openTracking(directId.trim().toUpperCase(), null, directToken);

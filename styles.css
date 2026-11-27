@@ -266,6 +266,21 @@ input.amount-input { padding: 0.3rem 0.15rem; border-color: transparent; backgro
 .notice { margin-top: 0.75rem; padding: 0.65rem 0.75rem; border-radius: 0.65rem; background: #fff1f2; color: #881337; font-size: 0.875rem; }
 
 .tracking-card { margin-bottom: 0.9rem; }
+.payment-card { display: grid; gap: 0.7rem; margin-bottom: 0.9rem; }
+.payment-card h2 { font-size: 1.0625rem; font-weight: 760; }
+.payment-card > p, .receipt-form p { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.payment-card > .tracking-message { margin-top: 0; }
+.receipt-form { display: grid; gap: 0.45rem; min-width: 0; }
+.receipt-form input[type="file"] { max-width: 100%; }
+.receipt-form input::file-selector-button {
+  margin-right: 0.55rem;
+  border: 0;
+  background: transparent;
+  color: var(--indigo);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 .tracking-id { margin-top: 0.15rem; color: var(--navy); font-size: clamp(1.125rem, 5.2vw, 1.5rem); font-weight: 800; overflow-wrap: anywhere; }
 .summary-amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.8rem; padding-top: 0.75rem; border-top: 1px solid #e2e8f0; }
 .summary-value { margin-top: 0.2rem; color: var(--indigo-dark); font-weight: 770; overflow-wrap: anywhere; }
