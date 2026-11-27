@@ -1,2 +1,49 @@
-# transferenciaswebmobile
-web de transferencias internacionales
+# Transferencias Express
+
+MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados Unidos, Venezuela, Colombia, Perú y Brasil. GitHub Pages sirve la web y Google Apps Script conecta el formulario con Google Sheets y Gmail. El operador coordina los pagos y ejecuta las transferencias manualmente.
+
+| Archivo | Uso |
+| --- | --- |
+| `index.html`, `styles.css`, `app.js` | Sitio estático de GitHub Pages, sin compilación |
+| `Code.gs` | API, registro y correos de Google Apps Script |
+
+## 1. Vincula Apps Script al spreadsheet
+
+1. Abre **Base de Datos Transferencias** con la cuenta de Google que operará el sistema. Usa `dapm18@gmail.com` si quieres que los correos también salgan desde esa cuenta.
+2. En el spreadsheet, abre **Extensiones → Apps Script**. Pega el contenido de [Code.gs](Code.gs) en el archivo de código y guarda el proyecto.
+3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X y activa el disparador instalable de edición. Si la pestaña ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
+4. En **Activadores**, verifica que **onEditInstallable** aparezca con origen **Hoja de cálculo** y evento **Al editar**. Ejecuta la instalación desde la cuenta operadora. Los correos del activador salen desde la cuenta que lo creó. [Guía de activadores instalables](https://developers.google.com/apps-script/guides/triggers/installable)
+
+## 2. Despliega la API
+
+1. En Apps Script, pulsa **Implementar → Nueva implementación** y elige **Aplicación web**.
+2. Configura **Ejecutar como** en **Yo** y **Quién tiene acceso** en **Cualquier persona**. El acceso anónimo permite que el navegador consulte y registre solicitudes sin iniciar sesión en Google.
+3. Pulsa **Implementar** y copia la URL HTTPS que termina en **/exec**. Los siguientes cambios en `Code.gs` se publican desde **Implementar → Gestionar implementaciones → Editar → Nueva versión**, conservando la URL de esa implementación. [Guía oficial de aplicaciones web](https://developers.google.com/apps-script/guides/web)
+4. Abre la URL **/exec** en una ventana privada. Debe aparecer un JSON con `ok: false` y `code: "INVALID_REQUEST"` porque la consulta requiere un ID. Si abre una pantalla de inicio de sesión, revisa el acceso anónimo y las políticas de tu cuenta de Google Workspace.
+
+## 3. Publica la web en GitHub Pages
+
+1. [app.js](app.js) ya contiene la URL **/exec** de este proyecto en `CONFIG.GOOGLE_SCRIPT_URL`. Si creas otra implementación, actualiza ese valor.
+2. Abre el repositorio y sube `index.html`, `styles.css` y `app.js` a la raíz de `main`. Desde GitHub puedes usar **Add file → Upload files**. Puedes guardar también `Code.gs` y `README.md` como código fuente y documentación. [Repositorio Transferencias Express](https://github.com/Diego-Poblete/transferenciaswebmobile)
+3. En **Settings → Pages**, selecciona **Deploy from a branch**, elige **main** y **/ (root)**, y guarda. [Configuración de GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+4. Cuando GitHub confirme la publicación, abre el sitio desde Safari o Chrome. [Transferencias Express](https://diego-poblete.github.io/transferenciaswebmobile/)
+
+El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una petición previa `OPTIONS` al registrar. La API responde con JSON y el navegador sigue la redirección de Content Service. [Documentación de Content Service](https://developers.google.com/apps-script/guides/content)
+
+## 4. Prueba el flujo de punta a punta
+
+1. Completa los tres pasos con datos ficticios y correos de prueba que controles. Para verificar la copia final, añade un segundo correo controlado en el campo del destinatario. Usa un número de WhatsApp de prueba propio si vas a abrir y enviar los mensajes.
+2. En la calculadora, cambia un país, pulsa **⇅** y comprueba que se recalculen la tasa y el monto a recibir. Si eliges la misma moneda, la tasa debe ser `1`.
+3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Comprueba que llegue a `dapm18@gmail.com` el correo de nueva solicitud y que su botón abra el mismo mensaje que la columna D.
+4. Abre el enlace copiado en una ventana privada y consulta el código desde **Seguir envío**. Revisa que veas el mismo ID y los mismos montos.
+5. Cambia en Sheets el estado de prueba a **2 - Pago OK**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
+6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y el aviso al operador. La columna E y el aviso de Gmail deben abrir el mismo mensaje final.
+7. Abre los enlaces de operador en un dispositivo donde WhatsApp esté conectado como `+56 9 5654 6097`. Los enlaces rellenan el mensaje y el operador pulsa **Enviar** en WhatsApp.
+
+## Tasas y operación
+
+- El origen predeterminado es Chile y el destino es Venezuela. Los seis países están disponibles en ambos selectores. La caché del navegador guarda las tasas por moneda de origen hasta el cambio de fecha en **America/Santiago**.
+- **Tasa actualizada hoy** identifica la cotización del proveedor consultada ese día. **Tasa de respaldo · estimada** identifica los valores de `FALLBACK_RATES_USD` durante una interrupción. Apps Script verifica la tasa y recalcula el monto antes de insertar la fila. Si cambió la cotización, el cliente debe revisarla antes de registrar. [Fuente de tasas](https://www.exchangerate-api.com/docs/free)
+- El margen inicial es **0%**. Para modificarlo, actualiza `CONFIG.SPREAD_PERCENT` en `app.js` y `Code.gs` y vuelve a publicar ambos. Si cambias las tasas de respaldo, actualiza ambas copias de `FALLBACK_RATES_USD`.
+- Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
+- Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
