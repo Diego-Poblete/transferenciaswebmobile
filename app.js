@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.28.3";
+const WEB_RELEASE = "2026.11.28.4";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -43,6 +43,20 @@ const STAGES = [
   }
 ];
 
+const TEST_RESULTS = Object.freeze({
+  ASIGNADA: "Cuenta asignada",
+  SIN_CUENTA: "Ninguna cuenta cumple",
+  MEDIO_NO_OFRECIDO: "Medio no ofrecido para este origen",
+  INVALID_REQUEST: "Solicitud rechazada por validación",
+  ERROR_PRUEBA: "Error al evaluar el caso"
+});
+const TEST_METHODS = Object.freeze({
+  banco: "Transferencia bancaria", zelle: "Zelle", bofa: "Transferencia BofA", otro: "Otro medio de pago"
+});
+const TEST_VALIDATION = Object.freeze({
+  CUENTA_VE: "La cuenta debe tener 20 dígitos y comenzar con el código del banco.",
+  PAGO_MOVIL_VE: "El teléfono asociado a Pago Móvil debe tener formato venezolano."
+});
 const pageParams = new URLSearchParams(window.location.search);
 const previewMode = pageParams.has("preview");
 const testPreview = previewMode ? readTestPreview() : null;
@@ -62,8 +76,8 @@ const PREVIEW_SCREENS = {
 const PREVIEW_ID = "TRF-20000101-0000";
 const PREVIEW_TOKEN = "0".repeat(32);
 const PREVIEW_ACCOUNT = Object.freeze({
-  id: "DEMO", alias: "Cuenta ficticia · Solo para pruebas", bank: "Banco de ejemplo",
-  accountType: "Cuenta corriente", accountNumber: "DEMO-000123", holder: "Titular de ejemplo",
+  id: "DEMO", alias: "Cuenta ficticia · Ejemplo de pantalla", bank: "Banco de ejemplo",
+  accountType: "Cuenta corriente", accountNumber: "FICTICIO-GENERICO", holder: "Titular de ejemplo",
   document: "DOC-DEMO", email: "comprobantes@example.test",
   instructions: "La cuenta es ficticia. Úsala para verificar cómo se muestran y copian los datos."
 });
@@ -138,15 +152,48 @@ let settingsRequest = null;
 const sentDiagnostics = new Map();
 
 function readTestPreview() {
+  const number = (key, max = CONFIG.MAX_AMOUNT) => {
+    const raw = pageParams.get(key);
+    const value = Number(raw);
+    return raw?.trim() && Number.isFinite(value) && value >= 0 && value <= max ? value : null;
+  };
+  const known = (options, key) => Object.prototype.hasOwnProperty.call(options, key);
+  const demoId = /^DEMO-[A-Z0-9_-]{1,40}$/;
   const code = pageParams.get("prueba") || "";
   const origin = pageParams.get("origen");
   const destination = pageParams.get("destino");
-  const amount = Number(pageParams.get("envia"));
-  const receive = Number(pageParams.get("recibe"));
+  const amount = number("envia");
+  const receive = number("recibe");
+  const usd = number("usd", CONFIG.MAX_AMOUNT * CONFIG.MAX_AMOUNT);
+  const result = pageParams.get("res");
+  const outcome = known(TEST_RESULTS, result) ? result : "";
+  const needsAmounts = !outcome || outcome === "ASIGNADA" || outcome === "SIN_CUENTA";
   const currencies = Object.values(COUNTRIES).map((country) => country.currency);
   if (!/^PRB-[A-F0-9]{12}$/.test(code) || !currencies.includes(origin) || !currencies.includes(destination) ||
-      ![amount, receive].every((value) => Number.isFinite(value) && value > 0 && value <= CONFIG.MAX_AMOUNT)) return null;
-  return { code, origin, destination, amount, receive };
+      (needsAmounts && !(amount > 0 && receive > 0))) return null;
+
+  const environment = pageParams.get("entorno") === "DEMO" ? "DEMO" : "OPERATIVO";
+  const method = pageParams.get("medio");
+  const status = pageParams.get("estado");
+  const reason = pageParams.get("motivo");
+  const expected = pageParams.get("esperado") || "";
+  const ruleId = pageParams.get("regla") || "";
+  const basis = pageParams.get("base");
+  const min = number("min", Number.MAX_VALUE);
+  const max = number("max", Number.MAX_VALUE);
+  const priority = number("prioridad", Number.MAX_SAFE_INTEGER);
+  const rule = environment === "DEMO" && outcome === "ASIGNADA" && demoId.test(ruleId) &&
+    ["USD_EQUIV", "MONEDA_ORIGEN"].includes(basis) && min !== null && Number.isInteger(priority) && priority > 0 &&
+    (basis !== "USD_EQUIV" || usd !== null) &&
+    (!pageParams.has("max") || (max !== null && max >= min))
+    ? { id: ruleId, basis, min, max, priority } : null;
+  return {
+    code, origin, destination, amount, receive, usd, outcome, environment, rule,
+    method: known(TEST_METHODS, method) ? method : "",
+    reason: environment === "DEMO" && outcome === "INVALID_REQUEST" && known(TEST_VALIDATION, reason) ? reason : "",
+    status: ["OK", "REVISAR", "OBSERVAR"].includes(status) ? status : "OBSERVAR",
+    expected: environment === "DEMO" && (demoId.test(expected) || known(TEST_RESULTS, expected)) ? expected : ""
+  };
 }
 
 function reportDiagnostic(code, screen, elapsed) {
@@ -232,27 +279,90 @@ function setPreviewScreen(screen) {
   url.hash = "";
   url.searchParams.set("preview", screen);
   if (testPreview) {
-    url.searchParams.set("prueba", testPreview.code);
-    url.searchParams.set("origen", testPreview.origin);
-    url.searchParams.set("destino", testPreview.destination);
-    url.searchParams.set("envia", testPreview.amount);
-    url.searchParams.set("recibe", testPreview.receive);
+    const { rule } = testPreview;
+    const params = {
+      prueba: testPreview.code, origen: testPreview.origin, destino: testPreview.destination,
+      envia: testPreview.amount, recibe: testPreview.receive, usd: testPreview.usd,
+      res: testPreview.outcome, entorno: testPreview.environment, medio: testPreview.method,
+      estado: testPreview.status, esperado: testPreview.expected, motivo: testPreview.reason, regla: rule?.id, base: rule?.basis,
+      min: rule?.min, max: rule?.max, prioridad: rule?.priority
+    };
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== null && value !== undefined && value !== "") url.searchParams.set(key, value);
+    }
   }
   history.replaceState(null, "", url);
 }
 
 function previewRecord() {
   const stage = PREVIEW_SCREENS[previewScreen].stage;
-  if (stage === undefined) return null;
+  if (stage === undefined || (testPreview?.outcome && !["ASIGNADA", "SIN_CUENTA"].includes(testPreview.outcome))) return null;
+  const showAccount = stage === 0 && testPreview?.outcome !== "SIN_CUENTA" &&
+    !["sin-cuenta", "enlace-publico"].includes(previewScreen);
+  const accountId = testPreview?.rule?.id ?? testPreview?.code;
+  const account = accountId ? {
+    ...PREVIEW_ACCOUNT, id: accountId, alias: `Cuenta ficticia · ${accountId}`,
+    bank: testPreview.method ? `${TEST_METHODS[testPreview.method]} (ficticio)` : PREVIEW_ACCOUNT.bank,
+    accountNumber: `FICTICIO-${accountId}`
+  } : PREVIEW_ACCOUNT;
   return {
     ok: true, id: PREVIEW_ID, status: STAGES[stage].status,
     montoOrigen: testPreview?.amount ?? 300000, monedaOrigen: testPreview?.origin ?? "CLP",
     montoDestino: testPreview?.receive ?? 250000, monedaDestino: testPreview?.destination ?? "VES",
     comprobanteHabilitado: true, comprobanteFormato: 2,
     comprobanteRecibido: previewScreen === "comprobante-recibido" || stage > 0,
-    depositAccount: stage === 0 && !["sin-cuenta", "enlace-publico"].includes(previewScreen) ? PREVIEW_ACCOUNT : null,
+    depositAccount: showAccount ? account : null,
     ...(previewScreen === "enlace-publico" ? { depositAccess: "original-link" } : {})
   };
+}
+
+function renderTestSummary() {
+  const panel = $("test-summary");
+  panel.hidden = !testPreview;
+  if (!testPreview) return;
+  const { rule, outcome, expected, status, method, reason, amount, origin, usd } = testPreview;
+  const badge = $("test-summary-badge");
+  badge.className = status === "OK" ? "badge-emerald" : "badge-amber";
+  badge.textContent = outcome ? status : "Enlace anterior";
+  $("test-summary-result").textContent = rule?.id || TEST_RESULTS[outcome] || "Vista de una prueba anterior";
+  $("test-summary-note").textContent = outcome
+    ? "Resultado guardado al ejecutar la prueba. Si cambias las condiciones, ejecuta nuevamente la fila en Sheets."
+    : "Vuelve a ejecutar la fila en Sheets para ver el resultado y las condiciones en un enlace nuevo.";
+
+  const fields = [
+    ["Entorno", outcome ? testPreview.environment : ""],
+    ["Medio probado", TEST_METHODS[method]],
+    ["Motivo", TEST_VALIDATION[reason]],
+    ["Esperado", TEST_RESULTS[expected] || expected],
+    ["Monto origen", amount !== null ? formatMoney(amount, origin) : ""]
+  ];
+  if (rule) {
+    const byUsd = rule.basis === "USD_EQUIV";
+    const currency = byUsd ? "USD" : origin;
+    fields.push(
+      ["Condición", byUsd ? "Equivalente en USD" : "Monto en moneda de origen"],
+      ["Monto evaluado", formatMoney(byUsd ? usd : amount, currency)],
+      ["Tramo aplicado", rule.max === null
+        ? `Desde ${formatMoney(rule.min, currency)}, sin máximo`
+        : `${formatMoney(rule.min, currency)} a ${formatMoney(rule.max, currency)}`],
+      ["Prioridad", String(rule.priority)]
+    );
+  } else {
+    if (usd !== null) fields.push(["Equivalente USD", formatMoney(usd, "USD")]);
+    if (outcome === "ASIGNADA" && testPreview.environment === "OPERATIVO") {
+      fields.push(["Regla ganadora", "Consulta Resultado en Sheets"]);
+    }
+  }
+
+  $("test-summary-fields").replaceChildren(...fields.filter(([, value]) => Boolean(value)).map(([label, value]) => {
+    const row = document.createElement("div");
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = value;
+    row.append(term, description);
+    return row;
+  }));
 }
 
 async function showPreview(screen) {
@@ -282,7 +392,7 @@ function fillPreviewWizard() {
   if (testPreview) {
     originSelect.value = Object.keys(COUNTRIES).find((code) => COUNTRIES[code].currency === testPreview.origin);
     destinationSelect.value = Object.keys(COUNTRIES).find((code) => COUNTRIES[code].currency === testPreview.destination);
-    amountInput.value = amountFormats[testPreview.origin].format(testPreview.amount);
+    if (testPreview.amount > 0) amountInput.value = amountFormats[testPreview.origin].format(testPreview.amount);
     updateCountryLabels();
     updateAccountField();
   }
@@ -550,7 +660,8 @@ async function updateQuote() {
   const serverQuote = serverQuotes.get(pair);
   const manualRate = settings.manualRates[pair];
   let next;
-  if (testPreview && origin === testPreview.origin && destination === testPreview.destination) {
+  if (testPreview?.amount > 0 && testPreview.receive > 0 &&
+      origin === testPreview.origin && destination === testPreview.destination) {
     next = { origin, destination, day, rate: testPreview.receive / testPreview.amount, source: "preview" };
   } else if (origin === destination) {
     next = { origin, destination, day, rate: 1, source: "local" };
@@ -1228,6 +1339,9 @@ function openTracking(id, record = null, receiptToken = "") {
   $("refresh").removeAttribute("aria-busy");
   $("refresh").disabled = !ID_PATTERN.test(id);
   $("tracking-id").textContent = testPreview?.code ?? id;
+  $("tracking-id-label").textContent = testPreview ? "Código de prueba" : "ID Solicitud";
+  $("tracking-title").textContent = testPreview ? "Prueba de transferencia" : "Sigue tu transferencia";
+  renderTestSummary();
   setLookupOpen(false);
   focusHeading($("tracking-title"));
   trackView("seguimiento", $("tracking-title").textContent);
@@ -1250,6 +1364,9 @@ async function refreshTracking(manual = false) {
     if (record) {
       renderTracking(record);
       showTrackingMessage(manual ? "Estado de prueba actualizado." : "");
+    } else if (testPreview?.outcome) {
+      $("copy-link").disabled = false;
+      showTrackingMessage("Consulta la columna Detalle en Sheets para revisar este caso.");
     } else {
       showTrackingMessage("No encontramos esa solicitud. Revisa el código e intenta de nuevo.", true);
     }
@@ -1556,7 +1673,7 @@ if (previewMode) {
   for (const [id, scene] of Object.entries(PREVIEW_SCREENS)) picker.add(new Option(scene.label, id));
   $("preview-open").addEventListener("click", () => showPreview(picker.value));
   $("preview-controls").hidden = false;
-  if (testPreview) $("preview-help").textContent = `${testPreview.code}. Los montos son de prueba y la cuenta que se muestra es ficticia.`;
+  if (testPreview) $("preview-help").textContent = "Cambia la pantalla simulada. El resultado de esta prueba se conserva.";
   fillPreviewWizard();
   showPreview(pageParams.get("preview"));
 } else {

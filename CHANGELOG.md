@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.28.4
+
+- Cada vista DEMO muestra el resultado guardado, la regla seleccionada, el tramo, el monto evaluado y la prioridad. Las cuentas de prueba se distinguen por su identificador ficticio.
+- Los enlaces de casos sin cuenta o rechazados muestran el motivo del resultado. La columna Detalle incluye las condiciones aplicadas.
+
 ## 2026.11.28.3
 
 - Entorno DEMO con cuentas ficticias, medios y tasas propios para comprobar límites y prioridades desde Sheets.

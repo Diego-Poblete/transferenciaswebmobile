@@ -59,6 +59,8 @@ En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el 
 
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
+El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
+
 La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.
 
 ## Contraste y acceso

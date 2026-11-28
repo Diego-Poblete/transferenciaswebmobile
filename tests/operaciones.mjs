@@ -13,7 +13,7 @@ assert.ok(html.includes(`src="app.js?v=${release}"`));
 assert.doesNotMatch(backend, /\|\|=|&&=|\?\?=/);
 new vm.Script(frontend);
 
-const context = vm.createContext({ assert, console: { warn() {} } });
+const context = vm.createContext({ assert, URL, console: { warn() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -86,11 +86,22 @@ new vm.Script(backend + `
   assert.equal(outputs.map(({ data }) => data[1]).join(","), "OK,OK,OK,OK,OK");
   assert.equal(outputs[1].data[2], "ALTO");
   assert.equal(outputs[1].data[4], 200);
-  assert.match(outputs[1].data[6], /preview=cuenta-pago&prueba=PRB-AABBCCDD1234&origen=USD&destino=VES&envia=100&recibe=200/);
+  const preview = (index) => new URL(outputs[index].data[6].split('"')[1]);
+  assert.equal(preview(1).searchParams.get("preview"), "cuenta-pago");
+  assert.equal(preview(1).searchParams.get("envia"), "100");
+  assert.equal(preview(1).searchParams.get("recibe"), "200");
+  assert.equal(preview(1).searchParams.has("regla"), false);
   assert.ok(!outputs[1].data[6].includes("MOCK-B"));
   assert.equal(outputs[3].data[2], "MEDIO_NO_OFRECIDO");
+  assert.equal(preview(3).searchParams.get("res"), "MEDIO_NO_OFRECIDO");
   assert.equal(outputs[4].data[2], "DEMO-ZELLE");
   assert.equal(outputs[4].data[4], 400);
+  assert.equal(preview(4).searchParams.get("regla"), "DEMO-ZELLE");
+  assert.equal(preview(4).searchParams.get("base"), "USD_EQUIV");
+  assert.equal(preview(4).searchParams.get("min"), "0");
+  assert.equal(preview(4).searchParams.has("max"), false);
+  assert.equal(preview(4).searchParams.get("prioridad"), "1");
+  assert.equal(preview(4).searchParams.get("estado"), "OK");
   assert.ok(!outputs[4].data[6].includes("FICTICIO-Z"));
   assert.equal(events.length, 0);
   assert.equal(doGet({ parameter: { health: "1" } }).ok, true);

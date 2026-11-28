@@ -469,6 +469,28 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .saved-tracking h2 { font-size: 1.05rem; }
 #save-tracking { width: 100%; margin-top: 0.55rem; }
 .tracking-card, .payment-card { margin-bottom: 0.95rem; }
+.test-summary {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 0.95rem;
+  border-top-color: var(--amber-mid);
+}
+.test-summary-result {
+  color: var(--text-primary);
+  font-size: 1.25rem;
+  font-weight: 760;
+  overflow-wrap: anywhere;
+}
+.test-summary-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 0.65rem;
+  border-top: 1px solid var(--glass-border);
+  margin: 0;
+  padding-top: 0.65rem;
+}
+.test-summary-fields dt, .test-summary-note { color: var(--text-secondary); font-size: 0.875rem; }
+.test-summary-fields dd { margin: 0.15rem 0 0; font-weight: 690; overflow-wrap: anywhere; }
 .deposit-card { display: grid; gap: 0.9rem; margin-bottom: 0.95rem; }
 .deposit-header { display: grid; gap: 0.5rem; }
 .deposit-header h2 { font-size: 1.15rem; line-height: 1.25; font-weight: 760; }

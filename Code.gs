@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.28.3";
+const API_RELEASE = "2026.11.28.4";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -359,13 +359,23 @@ function ejecutarPruebasSolicitudes() {
       const status = expected ? (expected === test.result ? "OK" : "REVISAR") : "OBSERVAR";
       sheet.getRange(row, 11, 1, 8).setValues([[
         code, status, sheetText_(test.result), test.usd ?? "", test.dest ?? "", sheetText_(test.detail),
-        test.url ? hyperlink_(test.url, "Abrir vista de prueba") : "", new Date()
+        test.url ? hyperlink_(test.url, testPreviewLabel_(test.result, environment)) : "", new Date()
       ]]);
     }
     book.toast(`${queued.length} casos ejecutados. Revisa de K a R.`, "Pruebas Express");
   } finally {
     lock.releaseLock();
   }
+}
+
+function testPreviewLabel_(result, environment) {
+  if (environment === "DEMO" && /^DEMO-[A-Z0-9_-]{1,40}$/.test(result)) return "Ver " + result;
+  const labels = {
+    SIN_CUENTA: "Sin cuenta",
+    MEDIO_NO_OFRECIDO: "Medio no ofrecido",
+    INVALID_REQUEST: "Validación rechazada"
+  };
+  return Object.prototype.hasOwnProperty.call(labels, result) ? labels[result] : "Abrir vista de prueba";
 }
 
 function testEnvironment_(book, environment) {
@@ -382,20 +392,24 @@ function testEnvironment_(book, environment) {
 }
 
 function simulateOrder_(values, book, settings, code, demoAccounts = null) {
-  const [name, , from, to, amount, payment, veMethod, bank, account] = values;
+  const [name, , from, to, amount, payment, veMethod, bank, account, expected] = values;
   const origin = String(from).trim().toUpperCase();
   const destination = String(to).trim().toUpperCase();
   const method = String(payment).trim();
+  const originCurrency = COUNTRIES[origin]?.currency;
+  const destinationCurrency = COUNTRIES[destination]?.currency;
+  const previewInput = {
+    code, originCurrency, destinationCurrency, amount, method,
+    expected: String(expected ?? "").trim(), demo: Boolean(demoAccounts)
+  };
   const bankCode = String(bank || "0102").trim().padStart(4, "0");
   const receiving = String(veMethod || DEFAULT_PAYMENT_METHOD).trim();
   const defaultAccount = destination !== "VE" ? "000123456" :
     receiving === PAYMENT_MOBILE_VE ? "04120000000" : bankCode + "0000000000000000";
   try {
-    if (!String(name).trim() || !COUNTRIES[origin]?.currency || !COUNTRIES[destination]?.currency || !method) {
+    if (!String(name).trim() || !originCurrency || !destinationCurrency || !method) {
       invalid_("Completa caso, origen, destino y medio de pago.");
     }
-    const originCurrency = COUNTRIES[origin].currency;
-    const destinationCurrency = COUNTRIES[destination].currency;
     const quote = getQuote_(originCurrency, destinationCurrency, settings.manualRates, Boolean(demoAccounts));
     const order = validateOrder_({
       formVersion: 2, senderName: "Remitente de prueba", senderNationality: "Chilena", senderDocument: "DOC-PRUEBA",
@@ -407,23 +421,56 @@ function simulateOrder_(values, book, settings, code, demoAccounts = null) {
       accountType: "Cuenta Corriente", accountNumber: String(account || defaultAccount).trim()
     }, settings);
     const usd = priceOrder_(order, quote);
-    const accountMatch = demoAccounts
-      ? selectPaymentAccount_(demoAccounts, order.originCurrency, order.originAmount, usd, method, true)
-      : evaluarCuentaPago(order.originCurrency, order.originAmount, usd, book, method);
-    const view = accountMatch ? "cuenta-pago" : "sin-cuenta";
-    const url = `${CONFIG.PUBLIC_URL}?preview=${view}&prueba=${code}&origen=${order.originCurrency}` +
-      `&destino=${order.destinationCurrency}&envia=${order.originAmount}&recibe=${order.destinationAmount}`;
+    const rules = demoAccounts || preparePaymentAccountsSheet_(book);
+    const match = selectPaymentAccount_(rules, originCurrency, order.originAmount, usd, method, Boolean(demoAccounts));
+    const result = match?.account.id ?? "SIN_CUENTA";
+    const unit = match?.mode === "USD_EQUIV" ? "USD" : originCurrency;
+    const range = match && (match.max === Infinity ? `desde ${match.min} ${unit}, sin máximo` : `${match.min} a ${match.max} ${unit}`);
+    const detail = match
+      ? `Regla ${result}. Tramo ${range}. Evaluado ${match.amount} ${unit}. Prioridad ${match.priority}.`
+      : `Ninguna regla coincide con ${method} para ${order.originAmount} ${originCurrency} (equivale a ${usd} USD).`;
     return {
-      result: accountMatch?.id ?? "SIN_CUENTA", usd, dest: order.destinationAmount, url,
-      detail: accountMatch ? "La regla coincide con la solicitud de prueba." : "La solicitud es válida. Ninguna cuenta cumple las condiciones."
+      result, usd, dest: order.destinationAmount, detail,
+      url: testPreviewUrl_(previewInput, result, order.destinationAmount, usd, match)
     };
   } catch (error) {
-    if (error.condition === "MEDIO_NO_OFRECIDO") {
-      return { result: error.condition, detail: error.message };
-    }
-    return error.code === "INVALID_REQUEST" ? { result: "INVALID_REQUEST", detail: error.message } :
-      { result: "ERROR_PRUEBA", detail: "Revisa los encabezados y la configuración de las cuentas de pago." };
+    const result = error.condition === "MEDIO_NO_OFRECIDO" ? error.condition :
+      error.code === "INVALID_REQUEST" ? error.code : "ERROR_PRUEBA";
+    const detail = error.code === "INVALID_REQUEST" ? error.message :
+      "Revisa los encabezados y la configuración de las cuentas de pago.";
+    return { result, detail, url: testPreviewUrl_({ ...previewInput, reason: error.condition }, result) };
   }
+}
+
+function testPreviewUrl_(input, result, receive, usd, match) {
+  if (!input.originCurrency || !input.destinationCurrency) return "";
+  const demoId = /^DEMO-[A-Z0-9_-]{1,40}$/;
+  const failures = ["SIN_CUENTA", "MEDIO_NO_OFRECIDO", "INVALID_REQUEST", "ERROR_PRUEBA"];
+  const resultCode = match ? "ASIGNADA" : result;
+  const view = match ? "cuenta-pago" : result === "SIN_CUENTA" ? "sin-cuenta" : "error-seguimiento";
+  const method = [[DEFAULT_PAYMENT_METHOD, "banco"], ["Zelle", "zelle"], ["Transferencia BofA", "bofa"]]
+    .find(([label]) => label === input.method)?.[1] ?? "otro";
+  const params = {
+    preview: view, prueba: input.code, origen: input.originCurrency, destino: input.destinationCurrency,
+    entorno: input.demo ? "DEMO" : "OPERATIVO", res: resultCode, medio: method,
+    estado: input.expected ? (input.expected === result ? "OK" : "REVISAR") : "OBSERVAR"
+  };
+  if (typeof input.amount === "number" && input.amount > 0 && input.amount <= CONFIG.MAX_AMOUNT) params.envia = input.amount;
+  if (receive !== undefined) params.recibe = receive;
+  if (usd !== undefined) params.usd = usd;
+  if (input.demo && result === "INVALID_REQUEST" && ["CUENTA_VE", "PAGO_MOVIL_VE"].includes(input.reason)) {
+    params.motivo = input.reason;
+  }
+  if (input.demo && (demoId.test(input.expected) || failures.includes(input.expected))) params.esperado = input.expected;
+  if (input.demo && match && demoId.test(match.account.id)) {
+    params.regla = match.account.id;
+    params.base = match.mode;
+    params.min = match.min;
+    if (Number.isFinite(match.max)) params.max = match.max;
+    params.prioridad = match.priority;
+  }
+  return CONFIG.PUBLIC_URL + "?" + Object.entries(params)
+    .map(([key, value]) => key + "=" + encodeURIComponent(value)).join("&");
 }
 
 function priceOrder_(order, quote) {
@@ -713,7 +760,7 @@ function preparePaymentAccountsSheet_(spreadsheet) {
 
 function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent(), paymentMethod = "") {
   const sheet = preparePaymentAccountsSheet_(spreadsheet);
-  return selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod);
+  return selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod)?.account ?? null;
 }
 
 function selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod, demo = false) {
@@ -743,10 +790,11 @@ function selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEqui
     if (!id || !alias || !bank || !accountNumber || !holder ||
         (/^[\d\s.-]+$/.test(accountNumber) && SAMPLE_PAYMENT_NUMBERS.has(accountNumber.replace(/\D/g, ""))) ||
         document.replace(/[^\dk]/gi, "") === "123456789") return;
-    candidates.push({ priority, index, account: { id, alias, bank, accountType, accountNumber, holder, document, email, instructions } });
+    candidates.push({ priority, index, min, max, amount, mode,
+      account: { id, alias, bank, accountType, accountNumber, holder, document, email, instructions } });
   });
   candidates.sort((a, b) => a.priority - b.priority || a.index - b.index);
-  return candidates[0]?.account ?? null;
+  return candidates[0] ?? null;
 }
 
 function isDriveReceiptUrl_(url) {
@@ -1013,10 +1061,10 @@ function validateOrder_(payload, settings = { paymentMethods: { TODOS: [DEFAULT_
     accountNumber = accountNumber.replace(/[\s-]/g, "");
     if (!BANK_CODES_VE.has(code) || !recipientBank.startsWith(code + " · ")) invalid_("Selecciona un banco venezolano válido.");
     if (accountType === PAYMENT_MOBILE_VE) {
-      if (!/^(?:0|\+?58)?4\d{9}$/.test(accountNumber)) invalid_("Revisa el teléfono de Pago Móvil.");
+      if (!/^(?:0|\+?58)?4\d{9}$/.test(accountNumber)) invalid_("Revisa el teléfono de Pago Móvil.", "PAGO_MOVIL_VE");
       accountNumber = "0" + accountNumber.slice(-10);
     } else if (accountType !== DEFAULT_PAYMENT_METHOD || !/^\d{20}$/.test(accountNumber) || !accountNumber.startsWith(code)) {
-      invalid_("Revisa los 20 dígitos de la cuenta y el código del banco.");
+      invalid_("Revisa los 20 dígitos de la cuenta y el código del banco.", "CUENTA_VE");
     }
   } else if (!ACCOUNT_TYPES.includes(accountType) || (accountType !== WALLET_TYPE && !/^\d[\d -]*$/.test(accountNumber))) {
     invalid_("Revisa el tipo y número de cuenta del destinatario.");

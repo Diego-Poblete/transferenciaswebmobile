@@ -1,14 +1,14 @@
 # Pruebas y monitoreo de Transferencias Express
 
-La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. El sitio sirve una vista ficticia por cada prueba válida. La simulación calcula la misma cotización y selección de cuenta que usa el registro real.
+La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los enlaces de prueba abren el resultado guardado con datos ficticios. La simulación usa la lógica de cotización y selección de cuenta del registro real con la configuración del entorno seleccionado.
 
 ## Activa la versión
 
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
-4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.28.3"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
-5. Verifica que el pie de la web muestre **Versión web 2026.11.28.3** y ejecuta las filas de prueba antes de aceptar la publicación. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
+4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.28.4"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
+5. Verifica que el pie de la web muestre **Versión web 2026.11.28.4** y ejecuta las filas de prueba antes de aceptar la publicación. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Ejecuta solicitudes ficticias
 
@@ -16,7 +16,9 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. El 
 2. Si quieres revisar la validación de Venezuela, completa **Recepción VE**, **Banco VE** y **Cuenta o teléfono de prueba**. Con esos campos vacíos, el simulador elige una cuenta ficticia válida. Para provocar un error, escribe un número incompleto como `123`.
 3. En **Esperado** puedes escribir el ID de una regla o `SIN_CUENTA`, `MEDIO_NO_OFRECIDO` o `INVALID_REQUEST`. Déjalo vacío para observar el resultado.
 4. Marca **Ejecutar** en las filas que quieres repetir y elige **Pruebas Express → Ejecutar filas marcadas**. Puedes correr hasta 25 por vez. El simulador completa de **K** a **R** con el código PRB, la comparación, el resultado, los montos, el detalle, el enlace y la fecha.
-5. Abre **Vista previa** para revisar la interfaz. El enlace lleva montos ficticios y el código PRB. La cuenta real ganadora se identifica por su ID en la planilla. La tarjeta de la web usa una cuenta ficticia y simula WhatsApp y la carga de comprobantes.
+5. Abre **Vista previa** para revisar el resultado de esa ejecución. En DEMO se ven el medio, la regla, el importe evaluado, el tramo y la prioridad. La tarjeta muestra un identificador distinto para cada regla ficticia. Si el caso queda sin cuenta o es rechazado, el resumen indica el resultado. En OPERATIVO, consulta el ID y el tramo en **Resultado** y **Detalle** de Sheets. El enlace público muestra datos ficticios y omite información bancaria operativa.
+
+Para comparar dos tramos, abre los enlaces de **99.99 USD** y **100 USD** del bloque DEMO. El primero indica `DEMO-USD-BAJO` y el segundo `DEMO-USD-ALTO` con su límite visible. El enlace conserva los datos de esa ejecución. Si cambias un límite o una prioridad, vuelve a ejecutar la fila para generar un enlace actualizado.
 
 En **S · Entorno**, elige **DEMO** para usar `Configuracion_Pruebas` y `Cuentas_Pago_Pruebas`. Las reglas y tasas ficticias permiten repetir los ejercicios con resultados estables. Para agregar un escenario nuevo, edita esas dos pestañas y agrega una fila de prueba con el ID esperado. Usa el prefijo `DEMO-` para las cuentas de muestra. **OPERATIVO**, o S vacía, evalúa `Configuracion` y `Cuentas_Pago` vigentes.
 
