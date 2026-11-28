@@ -183,6 +183,13 @@ h1:focus { outline: none; }
 .lookup-error { margin-top: 0.4rem; color: var(--error-text); font-size: 0.875rem; }
 
 .main-content, .wizard, .tracking { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.site-version {
+  padding: 0.6rem var(--gutter) max(0.6rem, env(safe-area-inset-bottom));
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
 .wizard-content, .tracking-content {
   flex: 1;
   padding: 1.45rem max(var(--gutter), env(safe-area-inset-right)) 1.5rem max(var(--gutter), env(safe-area-inset-left));

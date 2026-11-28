@@ -1,5 +1,6 @@
 "use strict";
 
+const API_RELEASE = "2026.11.28.2";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -18,6 +19,23 @@ const CONFIG = Object.freeze({
   FALLBACK_RATES_USD: Object.freeze({ USD: 1, CLP: 1039, VES: 926, COP: 3577, PEN: 3.47, BRL: 5.77 }),
   MAX_AMOUNT: 1e12
 });
+
+const QA_SHEET_NAME = "Pruebas_Solicitudes";
+const QA_HEADERS = [
+  "Caso", "Ejecutar", "Origen", "Destino", "Monto", "Medio de pago", "Recepción VE", "Banco VE",
+  "Cuenta o teléfono de prueba", "Esperado", "Código de prueba", "Validación", "Resultado",
+  "USD equivalente", "Monto destino", "Detalle", "Vista previa", "Ejecutada"
+];
+const INCIDENT_SHEET_NAME = "Incidentes_WEB";
+const INCIDENT_HEADERS = [
+  "Fecha", "Origen", "Versión web", "Versión API", "Pantalla", "Código", "Latencia ms",
+  "Estado", "Responsable", "Notas"
+];
+const DIAGNOSTIC_SCREENS = ["remitente", "cotizacion", "destinatario", "revision", "seguimiento"];
+const WEB_DIAGNOSTIC_CODES = [
+  "JS_ERROR", "CONFIG_ERROR", "RATE_FALLBACK", "REGISTER_ERROR", "REGISTER_SLOW",
+  "TRACKING_ERROR", "TRACKING_SLOW", "RECEIPT_ERROR", "RECEIPT_SLOW"
+];
 
 const HEADERS = [
   "ID Solicitud", "Fecha y Hora", "Estado", "WhatsApp 1 - Confirmar Datos",
@@ -94,6 +112,8 @@ function instalarTriggers() {
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
+    prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS);
+    prepareOperationsSheet_(spreadsheet, INCIDENT_SHEET_NAME, INCIDENT_HEADERS);
     backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
     const receiptsFolder = getReceiptsFolder_();
     if (receiptsFolder.getName() !== CONFIG.RECEIPTS_FOLDER_NAME) receiptsFolder.setName(CONFIG.RECEIPTS_FOLDER_NAME);
@@ -109,9 +129,14 @@ function instalarTriggers() {
 }
 
 function doPost(event) {
+  let screen = "revision";
   try {
     const { payload, length } = parseRequest_(event);
-    if (payload.action === "uploadReceipt") return json_(uploadReceipt_(payload));
+    if (payload.action === "diagnostic") return json_(receiveDiagnostic_(payload, length));
+    if (payload.action === "uploadReceipt") {
+      screen = "seguimiento";
+      return json_(uploadReceipt_(payload));
+    }
     if (length > 8192 || typeof payload.requestKey !== "string" || !KEY_PATTERN.test(payload.requestKey) ||
         (payload.receiptToken !== undefined &&
           (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)))) {
@@ -135,14 +160,7 @@ function doPost(event) {
       return json_(failure_("INVALID_REQUEST", "El código debe corresponder al día de la cotización."));
     }
 
-    order.rate = quote.rate;
-    order.destinationAmount = roundCurrency_(order.originAmount * order.rate, order.destinationCurrency);
-    if (!(order.destinationAmount > 0 && order.destinationAmount <= CONFIG.MAX_AMOUNT)) {
-      invalid_("El monto a recibir está fuera del rango permitido.");
-    }
-    // El equivalente enviado por el navegador es orientativo. La asignación usa la tasa verificable del servidor.
-    const usdRate = quote.usdRate ?? getQuote_(order.originCurrency, "USD").usdRate;
-    const usdEquivalent = roundCurrency_(order.originAmount * usdRate, "USD");
+    const usdEquivalent = priceOrder_(order, quote);
 
     return json_(withLock_(() => {
       const existing = replay_(sheet, payload);
@@ -158,8 +176,8 @@ function doPost(event) {
         try {
           note.depositAccount = evaluarCuentaPago(order.originCurrency, order.originAmount, usdEquivalent,
             sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
-        } catch (error) {
-          console.error("No fue posible evaluar Cuentas_Pago: " + error.message);
+        } catch {
+          saveServerIncident_(sheet.getParent(), "PAYMENT_RULES_ERROR", "revision");
         }
       }
       writeOrder_(sheet, index, order, note);
@@ -167,16 +185,32 @@ function doPost(event) {
       return publicOrder_(order, note, Boolean(note.receiptTokenHash), orderContact_(sheet, index));
     }));
   } catch (error) {
-    return json_(apiError_(error));
+    return json_(apiError_(error, screen));
   }
 }
 
 function doGet(event) {
+  if (event?.parameter?.health === "1") {
+    try {
+      const id = PropertiesService.getScriptProperties().getProperty(CONFIG.SPREADSHEET_PROPERTY);
+      if (!id) return json_({ ok: false, version: API_RELEASE, code: "NOT_INITIALIZED" });
+      const book = SpreadsheetApp.openById(id);
+      const checks = {
+        solicitudes: Boolean(book.getSheetByName(CONFIG.SHEET_NAME)),
+        configuracion: Boolean(book.getSheetByName(CONFIG.SETTINGS_SHEET_NAME)),
+        pruebas: Boolean(book.getSheetByName(QA_SHEET_NAME)),
+        incidentes: Boolean(book.getSheetByName(INCIDENT_SHEET_NAME))
+      };
+      return json_({ ok: Object.values(checks).every(Boolean), version: API_RELEASE, checks });
+    } catch {
+      return json_({ ok: false, version: API_RELEASE, code: "HEALTH_ERROR" });
+    }
+  }
   if (event?.parameter?.config === "1") {
     try {
       return json_({ ok: true, ...readOperationalSettings_(getSheet_().getParent()) });
     } catch (error) {
-      return json_(apiError_(error));
+      return json_(apiError_(error, "cotizacion"));
     }
   }
   const id = String(event?.parameter?.id || "").trim().toUpperCase();
@@ -190,7 +224,7 @@ function doGet(event) {
     const privateAccess = hasReceiptAccess_(note, event?.parameter?.depositToken);
     return json_(publicOrder_(readOrder_(sheet, index), note, privateAccess, privateAccess ? orderContact_(sheet, index) : ""));
   } catch (error) {
-    return json_(apiError_(error));
+    return json_(apiError_(error, "seguimiento"));
   }
 }
 
@@ -253,6 +287,161 @@ function withLock_(operation) {
       lock.releaseLock();
     }
   }
+}
+
+function prepareOperationsSheet_(spreadsheet, name, headers) {
+  const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  const range = sheet.getRange(1, 1, 1, headers.length);
+  if (!sheet.getLastRow()) {
+    range.setValues([headers]).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  } else if (!range.getValues()[0].every((value, index) => value === headers[index])) {
+    throw new Error("Revisa los encabezados de " + name + ".");
+  }
+  return sheet;
+}
+
+function onOpen() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book || !book.getSheetByName(QA_SHEET_NAME)) return;
+  SpreadsheetApp.getUi().createMenu("Pruebas Express")
+    .addItem("Ejecutar filas marcadas", "ejecutarPruebasSolicitudes")
+    .addToUi();
+}
+
+function ejecutarPruebasSolicitudes() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = book?.getActiveSheet();
+  if (!sheet || sheet.getName() !== QA_SHEET_NAME) throw new Error("Abre la pestaña Pruebas_Solicitudes.");
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(1000)) throw new Error("Hay una prueba en curso. Vuelve a intentarlo cuando termine.");
+  try {
+    const count = sheet.getLastRow() - 1;
+    const rows = count > 0 ? sheet.getRange(2, 1, count, 10).getValues() : [];
+    const queued = rows.map((values, index) => ({ values, row: index + 2 })).filter(({ values }) =>
+      values[1] === true || String(values[1]).trim().toUpperCase() === "SI");
+    if (queued.length > 25) throw new Error("Marca hasta 25 filas por ejecución.");
+    if (!queued.length) {
+      book.toast("Marca Ejecutar en al menos una fila.", "Pruebas Express");
+      return;
+    }
+
+    const settings = readOperationalSettings_(book);
+    for (const { values, row } of queued) {
+      const code = "PRB-" + Utilities.getUuid().replace(/-/g, "").slice(0, 12).toUpperCase();
+      const expected = String(values[9] ?? "").trim();
+      const test = simulateOrder_(values, book, settings, code);
+      const status = expected ? (expected === test.result ? "OK" : "REVISAR") : "OBSERVAR";
+      sheet.getRange(row, 11, 1, 8).setValues([[
+        code, status, sheetText_(test.result), test.usd ?? "", test.dest ?? "", sheetText_(test.detail),
+        test.url ? hyperlink_(test.url, "Abrir vista de prueba") : "", new Date()
+      ]]);
+    }
+    book.toast(`${queued.length} casos ejecutados. Revisa de K a R.`, "Pruebas Express");
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function simulateOrder_(values, book, settings, code) {
+  const [name, , from, to, amount, payment, veMethod, bank, account] = values;
+  const origin = String(from).trim().toUpperCase();
+  const destination = String(to).trim().toUpperCase();
+  const method = String(payment).trim();
+  const bankCode = String(bank || "0102").trim().padStart(4, "0");
+  const receiving = String(veMethod || DEFAULT_PAYMENT_METHOD).trim();
+  const defaultAccount = destination !== "VE" ? "000123456" :
+    receiving === PAYMENT_MOBILE_VE ? "04120000000" : bankCode + "0000000000000000";
+  try {
+    if (!String(name).trim() || !COUNTRIES[origin]?.currency || !COUNTRIES[destination]?.currency || !method) {
+      invalid_("Completa caso, origen, destino y medio de pago.");
+    }
+    const quote = getQuote_(COUNTRIES[origin].currency, COUNTRIES[destination].currency, settings.manualRates);
+    const order = validateOrder_({
+      formVersion: 2, senderName: "Remitente de prueba", senderNationality: "Chilena", senderDocument: "DOC-PRUEBA",
+      senderEmail: "remitente@example.test", senderPhone: "+56900000000",
+      payerName: "Titular de prueba", payerEmail: "pago@example.test",
+      originCountry: origin, destinationCountry: destination, originAmount: amount, originBank: method,
+      rate: quote.rate, quoteDay: quote.day, recipientName: "Destinatario de prueba", recipientDocument: "DOC-PRUEBA",
+      recipientBank: bankCode + " · Banco de prueba", recipientBankCode: bankCode, deliveryMethod: receiving,
+      accountType: "Cuenta Corriente", accountNumber: String(account || defaultAccount).trim()
+    }, settings);
+    const usd = priceOrder_(order, quote);
+    const accountMatch = evaluarCuentaPago(order.originCurrency, order.originAmount, usd, book, method);
+    const view = accountMatch ? "cuenta-pago" : "sin-cuenta";
+    const url = `${CONFIG.PUBLIC_URL}?preview=${view}&prueba=${code}&origen=${order.originCurrency}` +
+      `&destino=${order.destinationCurrency}&envia=${order.originAmount}&recibe=${order.destinationAmount}`;
+    return {
+      result: accountMatch?.id ?? "SIN_CUENTA", usd, dest: order.destinationAmount, url,
+      detail: accountMatch ? "La regla coincide con la solicitud de prueba." : "La solicitud es válida. Ninguna cuenta cumple las condiciones."
+    };
+  } catch (error) {
+    if (error.condition === "MEDIO_NO_OFRECIDO") {
+      return { result: error.condition, detail: error.message };
+    }
+    return error.code === "INVALID_REQUEST" ? { result: "INVALID_REQUEST", detail: error.message } :
+      { result: "ERROR_PRUEBA", detail: "Revisa los encabezados y la configuración de las cuentas de pago." };
+  }
+}
+
+function priceOrder_(order, quote) {
+  order.rate = quote.rate;
+  order.destinationAmount = roundCurrency_(order.originAmount * order.rate, order.destinationCurrency);
+  if (!(order.destinationAmount > 0 && order.destinationAmount <= CONFIG.MAX_AMOUNT)) {
+    invalid_("El monto a recibir está fuera del rango permitido.");
+  }
+  const usdRate = quote.usdRate ?? getQuote_(order.originCurrency, "USD").usdRate;
+  return roundCurrency_(order.originAmount * usdRate, "USD");
+}
+
+function receiveDiagnostic_(payload, length) {
+  if (length > 512 || Object.keys(payload).some((key) => !["action", "code", "screen", "version", "ms"].includes(key)) ||
+      !WEB_DIAGNOSTIC_CODES.includes(payload.code) || !DIAGNOSTIC_SCREENS.includes(payload.screen) ||
+      typeof payload.version !== "string" || !/^20\d{2}\.\d{2}\.\d{2}\.\d{1,3}$/.test(payload.version) ||
+      (payload.ms !== undefined && (!Number.isInteger(payload.ms) || payload.ms < 0 || payload.ms > 120000))) {
+    return failure_("INVALID_DIAGNOSTIC", "El diagnóstico no cumple el formato.");
+  }
+  const recorded = captureIncident_("Web", payload.code, payload.screen, payload.version, payload.ms);
+  return { ok: true, recorded };
+}
+
+function captureIncident_(source, code, screen, version = "", ms = "") {
+  try {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(30)) return false;
+    try {
+      const id = PropertiesService.getScriptProperties().getProperty(CONFIG.SPREADSHEET_PROPERTY);
+      return id ? writeIncident_(SpreadsheetApp.openById(id), source, code, screen, version, ms) : false;
+    } finally {
+      lock.releaseLock();
+    }
+  } catch {
+    return false;
+  }
+}
+
+function saveServerIncident_(book, code, screen) {
+  try {
+    writeIncident_(book, "API", code, screen);
+  } catch {
+    // Un fallo del registro de incidentes no interrumpe la operación.
+  }
+}
+
+function writeIncident_(book, source, code, screen, version = "", ms = "") {
+  const cache = CacheService.getScriptCache();
+  const hourKey = "incident-hour:" + source + ":" + Math.floor(Date.now() / 3600000);
+  const seenKey = ["incident", source, code, screen, version].join(":");
+  const count = Number(cache.get(hourKey) || 0);
+  if (cache.get(seenKey) || count >= (source === "Web" ? 20 : 30)) return false;
+  cache.put(seenKey, "1", 60);
+  cache.put(hourKey, String(count + 1), 3600);
+  const sheet = book.getSheetByName(INCIDENT_SHEET_NAME);
+  console.warn(JSON.stringify({ source, code, screen, version, apiRelease: API_RELEASE, ms }));
+  if (!sheet || sheet.getLastRow() > 2000) return false;
+  sheet.appendRow([new Date(), source, version, API_RELEASE, screen, code, ms, "NUEVO", "", ""]);
+  SpreadsheetApp.flush();
+  return true;
 }
 
 function statusValidation_() {
@@ -344,8 +533,8 @@ function orderContact_(sheet, index) {
       normalize(value) === normalize(assigned)));
     const contact = match || operators.find((operator) => operator.primary);
     return contact ? contact.phone.slice(1) : "";
-  } catch (error) {
-    console.warn("No fue posible resolver el operador a cargo: " + error.message);
+  } catch {
+    console.warn("No fue posible resolver el operador a cargo.");
     return "";
   }
 }
@@ -730,7 +919,8 @@ function parseRequest_(event) {
   } catch {
     invalid_("La solicitud debe contener JSON válido.");
   }
-  if (!payload || typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      (payload.action !== "diagnostic" && (typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)))) {
     invalid_("El código de solicitud es inválido.");
   }
   return { payload, length: body.length };
@@ -768,7 +958,7 @@ function validateOrder_(payload, settings = { paymentMethods: { TODOS: [DEFAULT_
     invalid_("Revisa el formato de los correos electrónicos.");
   }
   if (modern && ![...(settings.paymentMethods.TODOS || []), ...(settings.paymentMethods[payload.originCountry] || [])].includes(originBank)) {
-    invalid_("El medio de pago ya no está disponible. Elige otro en el paso Transferencia.");
+    invalid_("El medio de pago ya no está disponible. Elige otro en el paso Transferencia.", "MEDIO_NO_OFRECIDO");
   }
   if (modern && payload.destinationCountry === "VE") {
     const code = field_(payload, "recipientBankCode", "código del banco venezolano", 4);
@@ -907,8 +1097,8 @@ function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
   if (pendingReceived || pendingReceipt || pendingCompleted) {
     try {
       operators = readOperators_(sheet.getParent());
-    } catch (error) {
-      console.error(`Revisa la pestaña Operadores. ${error.message}`);
+    } catch {
+      saveServerIncident_(sheet.getParent(), "OPERATOR_SETTINGS_ERROR", "seguimiento");
     }
   }
 
@@ -933,7 +1123,7 @@ function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
 
 function sendOperatorEmails_(sheet, index, note, event, operators, send) {
   if (!operators.length) {
-    console.warn(`Aviso pendiente para la fila ${index} de Solicitudes. Agrega un operador válido.`);
+    saveServerIncident_(sheet.getParent(), "NO_OPERATOR", "seguimiento");
     return;
   }
   const deliveryKey = (operator) => event + ":" + operator.email;
@@ -945,7 +1135,7 @@ function sendOperatorEmails_(sheet, index, note, event, operators, send) {
     try {
       saveNote_(sheet, index, note);
     } catch {
-      console.error(`No se pudo guardar el estado de los avisos en la fila ${index}.`);
+      saveServerIncident_(sheet.getParent(), "MAIL_STATE_ERROR", "seguimiento");
     }
   }
 }
@@ -959,7 +1149,7 @@ function sendOnce_(sheet, index, note, key, send) {
     SpreadsheetApp.flush();
   } catch {
     // Mantiene intacta la solicitud si Gmail falla. La alerta se puede reintentar por fila.
-    console.error(`Correo pendiente (${key}) para la fila ${index}.`);
+    saveServerIncident_(sheet.getParent(), "MAIL_ERROR", "seguimiento");
   }
 }
 
@@ -1057,9 +1247,10 @@ function escapeHtml_(value) {
   return String(value).replace(/[&<>"']/g, (character) => escapes[character]);
 }
 
-function invalid_(message) {
+function invalid_(message, condition) {
   const error = new Error(message);
   error.code = "INVALID_REQUEST";
+  error.condition = condition;
   throw error;
 }
 
@@ -1067,9 +1258,9 @@ function failure_(code, error, extra = {}) {
   return { ok: false, code, error, ...extra };
 }
 
-function apiError_(error) {
+function apiError_(error, screen) {
   if (error.code === "INVALID_REQUEST") return failure_(error.code, error.message);
-  console.error(`Transferencias Express: ${error.name || "Error"} al procesar una solicitud.`);
+  captureIncident_("API", "SERVER_ERROR", screen);
   return failure_("SERVER_ERROR", "No pudimos procesar la solicitud. Vuelve a intentarlo.");
 }
 

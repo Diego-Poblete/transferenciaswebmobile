@@ -1,5 +1,6 @@
 "use strict";
 
+const WEB_RELEASE = "2026.11.28.2";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -44,6 +45,7 @@ const STAGES = [
 
 const pageParams = new URLSearchParams(window.location.search);
 const previewMode = pageParams.has("preview");
+const testPreview = previewMode ? readTestPreview() : null;
 const PREVIEW_SCREENS = {
   remitente: { label: "Datos del remitente", step: 0 },
   cotizacion: { label: "Cotización", step: 1 },
@@ -133,6 +135,41 @@ let trackedStatus = "";
 let siteSettings = { paymentMethods: {}, manualRates: {} };
 let settingsUntil = 0;
 let settingsRequest = null;
+const sentDiagnostics = new Map();
+
+function readTestPreview() {
+  const code = pageParams.get("prueba") || "";
+  const origin = pageParams.get("origen");
+  const destination = pageParams.get("destino");
+  const amount = Number(pageParams.get("envia"));
+  const receive = Number(pageParams.get("recibe"));
+  const currencies = Object.values(COUNTRIES).map((country) => country.currency);
+  if (!/^PRB-[A-F0-9]{12}$/.test(code) || !currencies.includes(origin) || !currencies.includes(destination) ||
+      ![amount, receive].every((value) => Number.isFinite(value) && value > 0 && value <= CONFIG.MAX_AMOUNT)) return null;
+  return { code, origin, destination, amount, receive };
+}
+
+function reportDiagnostic(code, screen, elapsed) {
+  if (previewMode || !isConfigured() || navigator.onLine === false) return;
+  const key = `${screen}:${code}`;
+  const now = Date.now();
+  if (now - (sentDiagnostics.get(key) || 0) < 120000) return;
+  sentDiagnostics.set(key, now);
+  const payload = { action: "diagnostic", code, screen, version: WEB_RELEASE };
+  if (Number.isFinite(elapsed)) payload.ms = Math.max(0, Math.min(120000, Math.round(elapsed)));
+  fetch(CONFIG.GOOGLE_SCRIPT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload),
+    credentials: "omit",
+    keepalive: true
+  }).catch(() => {});
+}
+
+function activeDiagnosticScreen() {
+  if (wizard.hidden) return "seguimiento";
+  return $("review-dialog").open ? "revision" : WIZARD_VIEWS[step];
+}
 
 function analyticsUrl(view) {
   const url = new URL(window.location.pathname, window.location.origin);
@@ -194,6 +231,13 @@ function setPreviewScreen(screen) {
   url.search = "";
   url.hash = "";
   url.searchParams.set("preview", screen);
+  if (testPreview) {
+    url.searchParams.set("prueba", testPreview.code);
+    url.searchParams.set("origen", testPreview.origin);
+    url.searchParams.set("destino", testPreview.destination);
+    url.searchParams.set("envia", testPreview.amount);
+    url.searchParams.set("recibe", testPreview.receive);
+  }
   history.replaceState(null, "", url);
 }
 
@@ -202,7 +246,8 @@ function previewRecord() {
   if (stage === undefined) return null;
   return {
     ok: true, id: PREVIEW_ID, status: STAGES[stage].status,
-    montoOrigen: 300000, monedaOrigen: "CLP", montoDestino: 250000, monedaDestino: "VES",
+    montoOrigen: testPreview?.amount ?? 300000, monedaOrigen: testPreview?.origin ?? "CLP",
+    montoDestino: testPreview?.receive ?? 250000, monedaDestino: testPreview?.destination ?? "VES",
     comprobanteHabilitado: true, comprobanteFormato: 2,
     comprobanteRecibido: previewScreen === "comprobante-recibido" || stage > 0,
     depositAccount: stage === 0 && !["sin-cuenta", "enlace-publico"].includes(previewScreen) ? PREVIEW_ACCOUNT : null,
@@ -234,6 +279,13 @@ function fillPreviewWizard() {
   };
   for (const [id, value] of Object.entries(fields)) $(id).value = value;
   $("origin-bank").value = DEFAULT_PAYMENT_METHOD;
+  if (testPreview) {
+    originSelect.value = Object.keys(COUNTRIES).find((code) => COUNTRIES[code].currency === testPreview.origin);
+    destinationSelect.value = Object.keys(COUNTRIES).find((code) => COUNTRIES[code].currency === testPreview.destination);
+    amountInput.value = amountFormats[testPreview.origin].format(testPreview.amount);
+    updateCountryLabels();
+    updateAccountField();
+  }
 }
 
 function installGlassMotion() {
@@ -324,8 +376,10 @@ async function getSiteSettings() {
     settingsRequest = fetchJson(url, { cache: "no-store", credentials: "omit" }, 3500).then((result) => {
       if (result?.ok && result.paymentMethods && result.manualRates) {
         siteSettings = { paymentMethods: result.paymentMethods, manualRates: result.manualRates };
+      } else {
+        reportDiagnostic("CONFIG_ERROR", "cotizacion");
       }
-    }).catch(() => {}).finally(() => {
+    }).catch(() => reportDiagnostic("CONFIG_ERROR", "cotizacion")).finally(() => {
       settingsUntil = Date.now() + 30000;
       settingsRequest = null;
     });
@@ -442,6 +496,7 @@ async function downloadRates(currency, day) {
     }
   } catch {
     entry = { day, rates: fallbackRates(currency), source: "fallback", retryAt: Date.now() + 60000 };
+    reportDiagnostic("RATE_FALLBACK", "cotizacion");
   }
 
   if (day === today()) rateMemory.set(currency, entry);
@@ -495,7 +550,9 @@ async function updateQuote() {
   const serverQuote = serverQuotes.get(pair);
   const manualRate = settings.manualRates[pair];
   let next;
-  if (origin === destination) {
+  if (testPreview && origin === testPreview.origin && destination === testPreview.destination) {
+    next = { origin, destination, day, rate: testPreview.receive / testPreview.amount, source: "preview" };
+  } else if (origin === destination) {
     next = { origin, destination, day, rate: 1, source: "local" };
   } else if (Number.isFinite(manualRate) && manualRate > 0) {
     next = { origin, destination, day, rate: manualRate, source: "manual" };
@@ -812,6 +869,7 @@ async function registerTransfer() {
   }
 
   setSubmitting(true);
+  const started = performance.now();
   try {
     if (!pendingAttempt) {
       await updateQuote();
@@ -837,6 +895,7 @@ async function registerTransfer() {
         redirect: "follow"
       });
       if (result?.ok && result.id === pendingAttempt.id && validTracking(result)) {
+        if (performance.now() - started >= 4000) reportDiagnostic("REGISTER_SLOW", "revision", performance.now() - started);
         const { receiptToken } = pendingAttempt;
         trackEvent("generate_lead");
         resetWizard();
@@ -868,9 +927,11 @@ async function registerTransfer() {
       throw new Error("Registro sin confirmación");
     }
     pendingAttempt = null;
+    reportDiagnostic("REGISTER_ERROR", "revision", performance.now() - started);
     showWizardMessage("No encontramos un código libre. Vuelve a intentar el registro.");
   } catch {
-    showWizardMessage("No pudimos confirmar el registro. Vuelve a intentar para verificar la misma solicitud.");
+    reportDiagnostic("REGISTER_ERROR", "revision", performance.now() - started);
+    showWizardMessage("No pudimos confirmar el registro. Vuelve a intentar para verificar la misma solicitud. Código REGISTER_ERROR.");
   } finally {
     setSubmitting(false);
   }
@@ -1095,6 +1156,7 @@ async function submitReceipt(event) {
   $("refresh").disabled = true;
   input.disabled = true;
   showReceiptMessage("Subiendo comprobante…");
+  const started = performance.now();
 
   try {
     const base64Data = await fileAsBase64(file);
@@ -1111,18 +1173,23 @@ async function submitReceipt(event) {
     }, 30000, controller);
     if (receiptRequest !== controller) return;
     if (result?.ok && result.id === id && result.comprobanteRecibido && validTracking(result)) {
+      if (performance.now() - started >= 6000) reportDiagnostic("RECEIPT_SLOW", "seguimiento", performance.now() - started);
       trackEvent("receipt_upload", { result: "success" });
       $("receipt-form").reset();
       renderTracking(result);
       showReceiptMessage();
     } else {
+      if (!["INVALID_REQUEST", "INVALID_RECEIPT_LINK", "PAYMENT_CLOSED"].includes(result?.code)) {
+        reportDiagnostic("RECEIPT_ERROR", "seguimiento", performance.now() - started);
+      }
       trackEvent("receipt_upload", { result: "error" });
       showReceiptMessage(result?.error || "No pudimos subir el comprobante. Puedes enviarlo por WhatsApp.", true);
     }
   } catch {
     if (receiptRequest === controller) {
+      reportDiagnostic("RECEIPT_ERROR", "seguimiento", performance.now() - started);
       trackEvent("receipt_upload", { result: "error" });
-      showReceiptMessage("No pudimos confirmar la carga. Reintenta o envía el comprobante por WhatsApp.", true);
+      showReceiptMessage("No pudimos confirmar la carga. Reintenta o envía el comprobante por WhatsApp. Código RECEIPT_ERROR.", true);
     }
   } finally {
     if (receiptRequest === controller) {
@@ -1160,7 +1227,7 @@ function openTracking(id, record = null, receiptToken = "") {
   $("copy-link").disabled = true;
   $("refresh").removeAttribute("aria-busy");
   $("refresh").disabled = !ID_PATTERN.test(id);
-  $("tracking-id").textContent = id;
+  $("tracking-id").textContent = testPreview?.code ?? id;
   setLookupOpen(false);
   focusHeading($("tracking-title"));
   trackView("seguimiento", $("tracking-title").textContent);
@@ -1200,6 +1267,7 @@ async function refreshTracking(manual = false) {
   $("refresh").disabled = true;
   $("refresh").setAttribute("aria-busy", "true");
   showTrackingMessage("Consultando estado…");
+  const started = performance.now();
 
   try {
     const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
@@ -1208,10 +1276,12 @@ async function refreshTracking(manual = false) {
     const result = await fetchJson(url, { cache: "no-store", credentials: "omit", redirect: "follow" }, 20000, controller);
     if (trackingRequest !== controller) return;
     if (result?.ok && result.id === id && validTracking(result)) {
+      if (performance.now() - started >= 3000) reportDiagnostic("TRACKING_SLOW", "seguimiento", performance.now() - started);
       if (manual) trackEvent("tracking_refresh", { result: "success" });
       renderTracking(result);
       showTrackingMessage(manual ? "Estado actualizado." : "");
     } else {
+      if (result?.code !== "NOT_FOUND") reportDiagnostic("TRACKING_ERROR", "seguimiento", performance.now() - started);
       if (manual) trackEvent("tracking_refresh", { result: result?.code === "NOT_FOUND" ? "not_found" : "error" });
       showTrackingMessage(result?.code === "NOT_FOUND"
         ? "No encontramos esa solicitud. Revisa el código e intenta de nuevo."
@@ -1219,8 +1289,9 @@ async function refreshTracking(manual = false) {
     }
   } catch {
     if (trackingRequest === controller) {
+      reportDiagnostic("TRACKING_ERROR", "seguimiento", performance.now() - started);
       if (manual) trackEvent("tracking_refresh", { result: "error" });
-      showTrackingMessage("No pudimos consultar el estado. Revisa tu conexión e intenta de nuevo.", true);
+      showTrackingMessage("No pudimos consultar el estado. Revisa tu conexión e intenta de nuevo. Código TRACKING_ERROR.", true);
     }
   } finally {
     if (trackingRequest === controller) {
@@ -1485,9 +1556,12 @@ if (previewMode) {
   for (const [id, scene] of Object.entries(PREVIEW_SCREENS)) picker.add(new Option(scene.label, id));
   $("preview-open").addEventListener("click", () => showPreview(picker.value));
   $("preview-controls").hidden = false;
+  if (testPreview) $("preview-help").textContent = `${testPreview.code}. Los montos son de prueba y la cuenta que se muestra es ficticia.`;
   fillPreviewWizard();
   showPreview(pageParams.get("preview"));
 } else {
+  window.addEventListener("error", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
+  window.addEventListener("unhandledrejection", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
   startAnalytics();
   const directId = pageParams.get("id");
   const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";

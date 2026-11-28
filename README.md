@@ -1,5 +1,7 @@
 # Transferencias Express
 
+Consulta la [guía de pruebas, monitoreo y publicaciones](OPERACION.md) y el [historial de cambios](CHANGELOG.md).
+
 MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados Unidos, Venezuela, Colombia, Perú y Brasil. GitHub Pages sirve la web y Google Apps Script conecta el formulario con Google Sheets y Gmail. El operador coordina los pagos y ejecuta las transferencias manualmente.
 
 | Archivo | Uso |
