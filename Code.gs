@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.28.2";
+const API_RELEASE = "2026.11.28.3";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -21,6 +21,9 @@ const CONFIG = Object.freeze({
 });
 
 const QA_SHEET_NAME = "Pruebas_Solicitudes";
+const QA_SETTINGS_SHEET_NAME = "Configuracion_Pruebas";
+const QA_ACCOUNTS_SHEET_NAME = "Cuentas_Pago_Pruebas";
+const QA_ENV_COLUMN = 19;
 const QA_HEADERS = [
   "Caso", "Ejecutar", "Origen", "Destino", "Monto", "Medio de pago", "Recepción VE", "Banco VE",
   "Cuenta o teléfono de prueba", "Esperado", "Código de prueba", "Validación", "Resultado",
@@ -112,7 +115,9 @@ function instalarTriggers() {
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
-    prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS);
+    prepareTestEnvironment_(prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS));
+    prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS);
+    prepareOperationsSheet_(spreadsheet, QA_ACCOUNTS_SHEET_NAME, [...PAYMENT_ACCOUNT_HEADERS, "Medio de pago"]);
     prepareOperationsSheet_(spreadsheet, INCIDENT_SHEET_NAME, INCIDENT_HEADERS);
     backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
     const receiptsFolder = getReceiptsFolder_();
@@ -199,6 +204,7 @@ function doGet(event) {
         solicitudes: Boolean(book.getSheetByName(CONFIG.SHEET_NAME)),
         configuracion: Boolean(book.getSheetByName(CONFIG.SETTINGS_SHEET_NAME)),
         pruebas: Boolean(book.getSheetByName(QA_SHEET_NAME)),
+        demo: Boolean(book.getSheetByName(QA_SETTINGS_SHEET_NAME) && book.getSheetByName(QA_ACCOUNTS_SHEET_NAME)),
         incidentes: Boolean(book.getSheetByName(INCIDENT_SHEET_NAME))
       };
       return json_({ ok: Object.values(checks).every(Boolean), version: API_RELEASE, checks });
@@ -301,6 +307,14 @@ function prepareOperationsSheet_(spreadsheet, name, headers) {
   return sheet;
 }
 
+function prepareTestEnvironment_(sheet) {
+  const width = sheet.getMaxColumns();
+  if (width < QA_ENV_COLUMN) sheet.insertColumnsAfter(width, QA_ENV_COLUMN - width);
+  const header = sheet.getRange(1, QA_ENV_COLUMN);
+  if (!header.getValue()) header.setValue("Entorno").setFontWeight("bold");
+  else if (header.getValue() !== "Entorno") throw new Error("Revisa el encabezado Entorno en S1 de Pruebas_Solicitudes.");
+}
+
 function onOpen() {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   if (!book || !book.getSheetByName(QA_SHEET_NAME)) return;
@@ -326,11 +340,22 @@ function ejecutarPruebasSolicitudes() {
       return;
     }
 
-    const settings = readOperationalSettings_(book);
+    const hasEnvironment = sheet.getMaxColumns() >= QA_ENV_COLUMN &&
+      sheet.getRange(1, QA_ENV_COLUMN).getValue() === "Entorno";
+    const environments = hasEnvironment ? sheet.getRange(2, QA_ENV_COLUMN, count, 1).getValues() : [];
+    const contexts = new Map();
     for (const { values, row } of queued) {
       const code = "PRB-" + Utilities.getUuid().replace(/-/g, "").slice(0, 12).toUpperCase();
       const expected = String(values[9] ?? "").trim();
-      const test = simulateOrder_(values, book, settings, code);
+      const environment = String(environments[row - 2]?.[0] || "OPERATIVO").trim().toUpperCase();
+      let test;
+      try {
+        if (!contexts.has(environment)) contexts.set(environment, testEnvironment_(book, environment));
+        const { settings, accounts } = contexts.get(environment);
+        test = simulateOrder_(values, book, settings, code, accounts);
+      } catch {
+        test = { result: "ERROR_PRUEBA", detail: "Revisa el entorno de la fila y los encabezados de sus hojas." };
+      }
       const status = expected ? (expected === test.result ? "OK" : "REVISAR") : "OBSERVAR";
       sheet.getRange(row, 11, 1, 8).setValues([[
         code, status, sheetText_(test.result), test.usd ?? "", test.dest ?? "", sheetText_(test.detail),
@@ -343,7 +368,20 @@ function ejecutarPruebasSolicitudes() {
   }
 }
 
-function simulateOrder_(values, book, settings, code) {
+function testEnvironment_(book, environment) {
+  if (environment === "OPERATIVO") return { settings: readOperationalSettings_(book), accounts: null };
+  if (environment !== "DEMO") throw new Error("Selecciona DEMO u OPERATIVO.");
+  const accounts = book.getSheetByName(QA_ACCOUNTS_SHEET_NAME);
+  const configuration = book.getSheetByName(QA_SETTINGS_SHEET_NAME);
+  if (!accounts || !configuration || !configuration.getLastRow()) throw new Error("Faltan las hojas DEMO.");
+  const headers = [...PAYMENT_ACCOUNT_HEADERS, "Medio de pago"];
+  if (!accounts.getRange(1, 1, 1, headers.length).getValues()[0].every((cell, i) => cell === headers[i])) {
+    throw new Error("Revisa Cuentas_Pago_Pruebas.");
+  }
+  return { settings: readOperationalSettings_(book, QA_SETTINGS_SHEET_NAME), accounts };
+}
+
+function simulateOrder_(values, book, settings, code, demoAccounts = null) {
   const [name, , from, to, amount, payment, veMethod, bank, account] = values;
   const origin = String(from).trim().toUpperCase();
   const destination = String(to).trim().toUpperCase();
@@ -356,7 +394,9 @@ function simulateOrder_(values, book, settings, code) {
     if (!String(name).trim() || !COUNTRIES[origin]?.currency || !COUNTRIES[destination]?.currency || !method) {
       invalid_("Completa caso, origen, destino y medio de pago.");
     }
-    const quote = getQuote_(COUNTRIES[origin].currency, COUNTRIES[destination].currency, settings.manualRates);
+    const originCurrency = COUNTRIES[origin].currency;
+    const destinationCurrency = COUNTRIES[destination].currency;
+    const quote = getQuote_(originCurrency, destinationCurrency, settings.manualRates, Boolean(demoAccounts));
     const order = validateOrder_({
       formVersion: 2, senderName: "Remitente de prueba", senderNationality: "Chilena", senderDocument: "DOC-PRUEBA",
       senderEmail: "remitente@example.test", senderPhone: "+56900000000",
@@ -367,7 +407,9 @@ function simulateOrder_(values, book, settings, code) {
       accountType: "Cuenta Corriente", accountNumber: String(account || defaultAccount).trim()
     }, settings);
     const usd = priceOrder_(order, quote);
-    const accountMatch = evaluarCuentaPago(order.originCurrency, order.originAmount, usd, book, method);
+    const accountMatch = demoAccounts
+      ? selectPaymentAccount_(demoAccounts, order.originCurrency, order.originAmount, usd, method, true)
+      : evaluarCuentaPago(order.originCurrency, order.originAmount, usd, book, method);
     const view = accountMatch ? "cuenta-pago" : "sin-cuenta";
     const url = `${CONFIG.PUBLIC_URL}?preview=${view}&prueba=${code}&origen=${order.originCurrency}` +
       `&destino=${order.destinationCurrency}&envia=${order.originAmount}&recibe=${order.destinationAmount}`;
@@ -554,15 +596,15 @@ function prepareOperationalSettings_(spreadsheet) {
   }
 }
 
-function readOperationalSettings_(spreadsheet) {
+function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME) {
   const result = { paymentMethods: { TODOS: [] }, manualRates: {} };
-  const sheet = spreadsheet.getSheetByName(CONFIG.SETTINGS_SHEET_NAME);
+  const sheet = spreadsheet.getSheetByName(name);
   if (!sheet || !sheet.getLastRow()) {
     result.paymentMethods.TODOS = [DEFAULT_PAYMENT_METHOD];
     return result;
   }
   const [headers, ...rows] = sheet.getRange(1, 1, sheet.getLastRow(), SETTINGS_HEADERS.length).getValues();
-  if (!headers.every((value, i) => value === SETTINGS_HEADERS[i])) throw new Error("Revisa los encabezados de Configuracion.");
+  if (!headers.every((value, i) => value === SETTINGS_HEADERS[i])) throw new Error("Revisa los encabezados de " + name + ".");
   for (const [type, origin, destination, value, active] of rows) {
     if (String(active).trim().toUpperCase() !== "SI") continue;
     if (type === "MEDIO_PAGO" && (origin === "TODOS" || Object.prototype.hasOwnProperty.call(COUNTRIES, origin)) &&
@@ -671,6 +713,10 @@ function preparePaymentAccountsSheet_(spreadsheet) {
 
 function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent(), paymentMethod = "") {
   const sheet = preparePaymentAccountsSheet_(spreadsheet);
+  return selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod);
+}
+
+function selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod, demo = false) {
   const rowCount = sheet.getLastRow() - 1;
   if (rowCount < 1) return null;
 
@@ -684,6 +730,7 @@ function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsh
     const [id, active, , currency, mode, , , alias, bank, accountType, accountNumber, holder, document, email, instructions, method] =
       display[index].map((value) => value.trim());
     if (active !== "SI" || (currency !== "TODAS" && currency !== monedaOrigen)) return;
+    if (!demo && (/^DEMO-/i.test(id) || /^FICTICIO-/i.test(accountNumber))) return;
     if (method ? method !== paymentMethod : (paymentMethod && paymentMethod !== DEFAULT_PAYMENT_METHOD)) return;
     const priority = Number(row[2]);
     const min = row[5] === "" ? 0 : Number(row[5]);
@@ -1012,12 +1059,18 @@ function roundCurrency_(value, currency) {
   return Math.round((value + Number.EPSILON * value) * unit) / unit;
 }
 
-function getQuote_(origin, destination, manualRates = {}) {
+function getQuote_(origin, destination, manualRates = {}, demo = false) {
   const day = Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd");
+  const manual = manualRates[`${origin}:${destination}`];
+  if (demo) {
+    const fallback = CONFIG.FALLBACK_RATES_USD;
+    const usdRate = origin === "USD" ? 1 : manualRates[`${origin}:USD`] || 1 / fallback[origin];
+    const rate = origin === destination ? 1 : manual || Number((fallback[destination] * usdRate).toPrecision(12));
+    return { origin, destination, day, rate, source: "demo", usdRate };
+  }
   if (origin === destination) {
     return { origin, destination, day, rate: 1, source: "local", ...(origin === "USD" ? { usdRate: 1 } : {}) };
   }
-  const manual = manualRates[`${origin}:${destination}`];
   if (manual) return { origin, destination, day, rate: manual, source: "manual" };
 
   const cache = CacheService.getScriptCache();

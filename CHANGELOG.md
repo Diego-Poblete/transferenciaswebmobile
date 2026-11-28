@@ -2,6 +2,12 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.28.3
+
+- Entorno DEMO con cuentas ficticias, medios y tasas propios para comprobar límites y prioridades desde Sheets.
+- La columna S de `Pruebas_Solicitudes` elige entre DEMO y las condiciones operativas. Se conservan los casos anteriores.
+- La selección operativa excluye las cuentas ficticias identificadas con `DEMO-` o `FICTICIO-`.
+
 ## 2026.11.28.2
 
 - Pruebas por lote desde `Pruebas_Solicitudes` con datos ficticios, código PRB y enlace al seguimiento simulado.
