@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="styles.css?v=revision-solicitud">
+  <script defer src="app.js?v=revision-solicitud"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -59,7 +59,7 @@
 
           <section class="wizard-panel" aria-labelledby="sender-title">
             <header class="section-heading">
-              <h1 id="sender-title" tabindex="-1">Datos del remitente</h1>
+              <h1 id="sender-title" tabindex="-1">Tus datos personales</h1>
               <p>Usaremos tu WhatsApp para coordinar el pago y tu correo para confirmar el envío.</p>
             </header>
             <div class="card glass-surface rounded-2xl field-stack">
@@ -68,6 +68,9 @@
               </label>
               <label class="field">Documento de identidad
                 <input id="sender-document" class="glass-input text-base min-h-[48px]" type="text" maxlength="50" placeholder="RUT, DNI o pasaporte" required>
+              </label>
+              <label class="field">Nacionalidad
+                <input id="sender-nationality" class="glass-input" type="text" maxlength="60" placeholder="Ej. Venezolana" required>
               </label>
               <label class="field">Correo electrónico
                 <input id="sender-email" class="glass-input text-base min-h-[48px]" type="email" autocomplete="section-remitente email" maxlength="254"
@@ -123,9 +126,16 @@
             </div>
             <p class="rate-credit"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></p>
             <div class="card glass-surface rounded-2xl field-stack">
-              <label class="field">Banco o medio de pago de origen
-                <input id="origin-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" placeholder="Ej. BancoEstado" required>
+              <label class="field">Medio de pago
+                <select id="origin-bank" class="glass-input" required><option value="">Selecciona tu medio de pago</option></select>
               </label>
+              <label class="field">Nombre y apellido tal como aparecen en el medio de pago
+                <input id="payer-name" class="glass-input" type="text" autocomplete="section-pagador name" maxlength="120" required>
+              </label>
+              <label class="field">Correo asociado al medio de pago
+                <input id="payer-email" class="glass-input" type="email" autocomplete="section-pagador email" maxlength="254" required>
+              </label>
+              <button id="use-sender-data" class="button btn-glass-secondary" type="button">Usar mis datos personales</button>
               <label class="field"><span>Referencia o motivo <span class="optional">· Opcional</span></span>
                 <input id="reference" class="glass-input text-base min-h-[48px]" type="text" maxlength="180">
               </label>
@@ -141,19 +151,26 @@
               <label class="field">Nombre completo o razón social del titular
                 <input id="recipient-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
               </label>
-              <label class="field">Documento de identidad del titular
+              <label class="field"><span id="recipient-document-label">Documento de identidad del titular</span>
                 <input id="recipient-document" class="glass-input text-base min-h-[48px]" type="text" maxlength="50" required>
               </label>
-              <label class="field">Banco de destino
+              <label class="field" id="recipient-bank-other-field">Banco de destino
                 <input id="recipient-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" required>
               </label>
+              <label class="field" id="recipient-bank-ve-field" hidden>Banco de destino
+                <select id="recipient-bank-ve" class="glass-input" required disabled><option value="">Selecciona el banco y su código</option></select>
+              </label>
               <fieldset class="account-fieldset">
-                <legend>Tipo de cuenta</legend>
-                <div class="account-options">
+                <legend id="account-type-legend">Tipo de cuenta</legend>
+                <div class="account-options" id="account-options-global">
                   <label class="account-option"><input type="radio" name="account-type" value="Cuenta Corriente" checked><span>Cuenta Corriente</span></label>
                   <label class="account-option"><input type="radio" name="account-type" value="Cuenta Vista / Débito"><span>Cuenta Vista / Débito</span></label>
                   <label class="account-option"><input type="radio" name="account-type" value="Ahorros"><span>Ahorros</span></label>
                   <label class="account-option"><input type="radio" name="account-type" value="Pago Móvil / PIX / Billetera"><span>Pago Móvil / PIX / Billetera</span></label>
+                </div>
+                <div class="account-options" id="account-options-ve" hidden>
+                  <label class="account-option"><input type="radio" name="account-type-ve" value="Transferencia bancaria" checked><span>Transferencia bancaria</span></label>
+                  <label class="account-option"><input type="radio" name="account-type-ve" value="Pago Móvil"><span>Pago Móvil</span></label>
                 </div>
               </fieldset>
               <label class="field"><span id="account-label">Número de cuenta</span>
@@ -170,11 +187,25 @@
         </div>
         <div class="action-bar sticky bottom-0 pb-[env(safe-area-inset-bottom)]">
           <div class="action-row">
-            <button id="back" class="button button-secondary btn-glass-secondary button-back min-h-[48px]" type="button" aria-label="Paso anterior" hidden>←</button>
+            <button id="back" class="button button-secondary btn-glass-secondary button-back min-h-[48px]" type="button" aria-label="Volver al paso anterior" hidden>Volver</button>
             <button id="next" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Continuar</button>
           </div>
         </div>
       </form>
+      <dialog id="review-dialog" class="glass-modal order-review" aria-labelledby="review-title">
+        <h2 id="review-title" tabindex="-1">Confirma los datos de tu solicitud</h2>
+        <p>Revisa quién envía, cuánto y a quién antes de registrar.</p>
+        <div id="review-sections"></div>
+        <div class="review-actions">
+          <button id="review-cancel" type="button" class="button btn-glass-secondary">Volver</button>
+          <button id="review-confirm" type="button" class="button btn-amber-glow">Confirmar y registrar</button>
+        </div>
+      </dialog>
+      <section id="saved-tracking" class="card glass-surface saved-tracking" aria-labelledby="saved-tracking-title" hidden>
+        <h2 id="saved-tracking-title">Tu solicitud guardada</h2>
+        <a id="resume-tracking" class="button btn-glass-secondary" href="./">Ver seguimiento</a>
+        <button id="forget-tracking" class="button btn-glass-secondary" type="button">Quitar de este dispositivo</button>
+      </section>
 
       <section id="tracking" class="tracking" aria-labelledby="tracking-title" hidden>
         <div class="tracking-content">
@@ -195,6 +226,7 @@
               </button>
             </div>
             <p id="tracking-message" class="tracking-message" role="status" hidden></p>
+            <button id="save-tracking" class="button btn-glass-secondary" type="button" hidden>Recordar en este dispositivo</button>
           </div>
 
           <section id="deposit-card" class="card glass-surface rounded-2xl deposit-card" aria-labelledby="deposit-title" hidden>

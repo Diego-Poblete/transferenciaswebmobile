@@ -48,6 +48,7 @@ const PREVIEW_SCREENS = {
   remitente: { label: "Datos del remitente", step: 0 },
   cotizacion: { label: "Cotización", step: 1 },
   destinatario: { label: "Datos del destinatario", step: 2 },
+  revision: { label: "Revisión de la solicitud", step: 2, review: true },
   "cuenta-pago": { label: "Datos para pagar", stage: 0 },
   "sin-cuenta": { label: "Pago sin cuenta asignada", stage: 0 },
   "enlace-publico": { label: "Consulta solo por ID", stage: 0 },
@@ -66,6 +67,19 @@ const PREVIEW_ACCOUNT = Object.freeze({
 });
 const WIZARD_VIEWS = ["remitente", "cotizacion", "destinatario"];
 const TRACKING_VIEWS = ["payment_pending", "payment_confirmed", "transfer_completed"];
+const BANKS_VE = [
+  ["0102", "Banco de Venezuela"], ["0104", "Venezolano de Crédito"], ["0105", "Mercantil"],
+  ["0108", "Provincial"], ["0114", "Bancaribe"], ["0115", "Banco Exterior"], ["0128", "Banco Caroní"],
+  ["0134", "Banesco"], ["0137", "Sofitasa"], ["0138", "Banco Plaza"], ["0146", "Bangente"],
+  ["0151", "Banco Fondo Común"], ["0156", "100% Banco"], ["0157", "DelSur"], ["0163", "Banco del Tesoro"],
+  ["0166", "Banco Agrícola de Venezuela"], ["0168", "Bancrecer"], ["0169", "R4"], ["0171", "Banco Activo"],
+  ["0172", "Bancamiga"], ["0173", "Banco Internacional de Desarrollo"], ["0174", "Banplus"],
+  ["0175", "Banco Digital de los Trabajadores"], ["0177", "BANFANB"], ["0178", "N58"],
+  ["0191", "Banco Nacional de Crédito"], ["0601", "Instituto Municipal de Crédito Popular"]
+];
+const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
+const PAYMENT_MOBILE_VE = "Pago Móvil";
+const LAST_TRACKING_KEY = "transferencias-express:saved-tracking:v1";
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const RECEIPT_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 const RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
@@ -116,6 +130,9 @@ let analyticsReferrer = "";
 let formStarted = false;
 let formSubmitted = false;
 let trackedStatus = "";
+let siteSettings = { paymentMethods: {}, manualRates: {} };
+let settingsUntil = 0;
+let settingsRequest = null;
 
 function analyticsUrl(view) {
   const url = new URL(window.location.pathname, window.location.origin);
@@ -193,10 +210,14 @@ function previewRecord() {
   };
 }
 
-function showPreview(screen) {
+async function showPreview(screen) {
   const scene = Object.prototype.hasOwnProperty.call(PREVIEW_SCREENS, screen) ? PREVIEW_SCREENS[screen] : PREVIEW_SCREENS.remitente;
   if (scene.step !== undefined) {
     openWizard(false, scene.step);
+    if (scene.review) {
+      await updateQuote();
+      if (previewScreen === "destinatario" && !wizard.hidden) openReview();
+    }
     return;
   }
   setPreviewScreen(screen);
@@ -206,11 +227,13 @@ function showPreview(screen) {
 function fillPreviewWizard() {
   const fields = {
     "sender-name": "Remitente de ejemplo", "sender-document": "DOC-DEMO", "sender-email": "remitente@example.test",
-    "sender-phone": "900000000", amount: "300.000", "origin-bank": "Banco de ejemplo", reference: "Prueba de pantalla",
+    "sender-nationality": "Venezolana", "sender-phone": "900000000", amount: "300.000",
+    "payer-name": "Remitente de ejemplo", "payer-email": "remitente@example.test", reference: "Prueba de pantalla",
     "recipient-name": "Destinatario de ejemplo", "recipient-document": "DOC-DESTINO", "recipient-bank": "Banco de ejemplo",
-    "recipient-account": "000123", "recipient-email": "destinatario@example.test"
+    "recipient-bank-ve": "0102", "recipient-account": "01020000000000000123", "recipient-email": "destinatario@example.test"
   };
   for (const [id, value] of Object.entries(fields)) $(id).value = value;
+  $("origin-bank").value = DEFAULT_PAYMENT_METHOD;
 }
 
 function installGlassMotion() {
@@ -281,6 +304,34 @@ function populateSelectors() {
   destinationSelect.value = "VE";
   phoneCountrySelect.value = "CL";
   updateCountryLabels();
+}
+
+function updatePaymentMethods() {
+  const select = $("origin-bank");
+  const methods = [...new Set([...(siteSettings.paymentMethods.TODOS || [DEFAULT_PAYMENT_METHOD]),
+    ...(siteSettings.paymentMethods[originSelect.value] || [])])];
+  if (Array.from(select.options).slice(1).map((option) => option.value).join("\n") === methods.join("\n")) return;
+  const selected = select.value;
+  select.replaceChildren(new Option("Selecciona tu medio de pago", ""), ...methods.map((method) => new Option(method, method)));
+  select.value = methods.includes(selected) ? selected : "";
+}
+
+async function getSiteSettings() {
+  if (previewMode || !isConfigured() || Date.now() < settingsUntil) return siteSettings;
+  if (!settingsRequest) {
+    const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
+    url.searchParams.set("config", "1");
+    settingsRequest = fetchJson(url, { cache: "no-store", credentials: "omit" }, 3500).then((result) => {
+      if (result?.ok && result.paymentMethods && result.manualRates) {
+        siteSettings = { paymentMethods: result.paymentMethods, manualRates: result.manualRates };
+      }
+    }).catch(() => {}).finally(() => {
+      settingsUntil = Date.now() + 30000;
+      settingsRequest = null;
+    });
+  }
+  await settingsRequest;
+  return siteSettings;
 }
 
 function updateCountryLabels() {
@@ -419,6 +470,7 @@ function updateCalculator() {
   $("rate-card").dataset.source = current?.source || "loading";
   $("rate-badge").textContent = ({
     live: "Tasa actualizada hoy",
+    manual: "Tasa de Transferencias Express",
     fallback: "Tasa de respaldo · estimada",
     local: "Transferencia local",
     preview: "Tasa de prueba"
@@ -436,12 +488,19 @@ async function updateQuote() {
   const destination = COUNTRIES[destinationSelect.value].currency;
   updateCalculator();
 
-  const serverQuote = serverQuotes.get(`${origin}:${destination}`);
+  const settings = await getSiteSettings();
+  if (revision !== quoteRevision) return;
+  updatePaymentMethods();
+  const pair = `${origin}:${destination}`;
+  const serverQuote = serverQuotes.get(pair);
+  const manualRate = settings.manualRates[pair];
   let next;
-  if (serverQuote?.day === day) {
-    next = serverQuote;
-  } else if (origin === destination) {
+  if (origin === destination) {
     next = { origin, destination, day, rate: 1, source: "local" };
+  } else if (Number.isFinite(manualRate) && manualRate > 0) {
+    next = { origin, destination, day, rate: manualRate, source: "manual" };
+  } else if (serverQuote?.day === day && serverQuote.source !== "manual") {
+    next = serverQuote;
   } else {
     const entry = await getRates(origin, day);
     const rate = Number((entry.rates[destination] * (1 - CONFIG.SPREAD_PERCENT / 100)).toPrecision(12));
@@ -501,7 +560,7 @@ function clearFieldErrors() {
 
 function validateFields(index) {
   clearFieldErrors();
-  for (const input of panels[index].querySelectorAll("input[required]")) {
+  for (const input of panels[index].querySelectorAll("input[required]:enabled, select[required]:enabled")) {
     if (!input.value.trim()) {
       showWizardMessage("Completa este campo para continuar.", input);
       return false;
@@ -516,6 +575,10 @@ function validateFields(index) {
     return false;
   }
   if (index === 1) {
+    if (!emailIsValid($("payer-email"))) {
+      showWizardMessage("Ingresa el correo asociado al medio de pago.", $("payer-email"));
+      return false;
+    }
     if (!quote || quote.origin !== COUNTRIES[originSelect.value].currency ||
         quote.destination !== COUNTRIES[destinationSelect.value].currency || quote.day !== today()) {
       showWizardMessage("Estamos consultando la tasa. Vuelve a intentarlo en unos segundos.");
@@ -529,8 +592,18 @@ function validateFields(index) {
     }
   }
   if (index === 2) {
-    if (selectedAccountType() !== WALLET_TYPE && !/^\d[\d -]*$/.test($("recipient-account").value.trim())) {
-      showWizardMessage("Ingresa un número de cuenta válido.", $("recipient-account"));
+    const account = $("recipient-account");
+    const value = account.value.trim();
+    const digits = value.replace(/[\s-]/g, "");
+    const ve = destinationSelect.value === "VE";
+    const isMobile = selectedAccountType() === PAYMENT_MOBILE_VE;
+    if (ve && (isMobile ? !/^(?:0|\+?58)?4\d{9}$/.test(digits) : !/^\d{20}$/.test(digits) || !digits.startsWith($("recipient-bank-ve").value))) {
+      showWizardMessage(isMobile ? "Ingresa el teléfono venezolano asociado a Pago Móvil." :
+        "Ingresa los 20 dígitos de la cuenta. Los primeros cuatro deben coincidir con el banco.", account);
+      return false;
+    }
+    if (!ve && selectedAccountType() !== WALLET_TYPE && !/^\d[\d -]*$/.test(value)) {
+      showWizardMessage("Ingresa un número de cuenta válido.", account);
       return false;
     }
     if (!emailIsValid($("recipient-email"))) {
@@ -542,13 +615,31 @@ function validateFields(index) {
 }
 
 function selectedAccountType() {
-  return wizard.querySelector('input[name="account-type"]:checked').value;
+  const group = destinationSelect.value === "VE" ? "account-type-ve" : "account-type";
+  return wizard.querySelector(`input[name="${group}"]:checked`).value;
 }
 
 function updateAccountField() {
-  const isWallet = selectedAccountType() === WALLET_TYPE;
-  $("account-label").textContent = isWallet ? "Teléfono Pago Móvil o llave PIX / billetera" : "Número de cuenta";
-  $("recipient-account").inputMode = isWallet ? "text" : "numeric";
+  const ve = destinationSelect.value === "VE";
+  const type = selectedAccountType();
+  const isWallet = type === WALLET_TYPE;
+  const isMobile = type === PAYMENT_MOBILE_VE;
+  $("recipient-bank-other-field").hidden = ve;
+  $("recipient-bank").disabled = ve;
+  $("recipient-bank-ve-field").hidden = !ve;
+  $("recipient-bank-ve").disabled = !ve;
+  $("account-options-global").hidden = ve;
+  $("account-options-ve").hidden = !ve;
+  $("recipient-document-label").textContent = ve ? "Cédula o RIF del titular" : "Documento de identidad del titular";
+  $("account-type-legend").textContent = ve ? "Cómo recibirá en Venezuela" : "Tipo de cuenta";
+  $("account-label").textContent = isMobile ? "Teléfono asociado a Pago Móvil" :
+    ve ? "Número de cuenta (20 dígitos)" : isWallet ? "Teléfono, llave PIX o billetera" : "Número de cuenta";
+  $("recipient-account").inputMode = isWallet ? "text" : isMobile ? "tel" : "numeric";
+}
+
+function selectedRecipientBank() {
+  const select = $("recipient-bank-ve");
+  return destinationSelect.value === "VE" ? select.selectedOptions[0]?.textContent || "" : $("recipient-bank").value.trim();
 }
 
 function showStep(index, focus = true) {
@@ -566,7 +657,7 @@ function showStep(index, focus = true) {
   });
   $("progress-fill").style.width = `${(step + 1) / panels.length * 100}%`;
   $("back").hidden = step === 0;
-  $("next").textContent = step === panels.length - 1 ? "Registrar transferencia" : "Continuar";
+  $("next").textContent = step === panels.length - 1 ? "Revisar solicitud" : "Continuar";
   const heading = panels[step].querySelector("h1");
   if (focus) focusHeading(heading);
   if (!wizard.hidden && focus) {
@@ -574,11 +665,69 @@ function showStep(index, focus = true) {
     else trackView(WIZARD_VIEWS[step], heading.textContent);
   }
   if (step === 1) void updateQuote();
+  if (step === 2) updateAccountField();
 }
 
 function focusHeading(heading) {
   window.scrollTo(0, 0);
   heading.focus({ preventScroll: true });
+}
+
+function openReview() {
+  if (!quote) return;
+  const value = (id) => $(id).value.trim();
+  const amount = readAmount();
+  const sections = [
+    ["Tus datos personales", [
+      ["Nombre", value("sender-name")], ["Nacionalidad", value("sender-nationality")], ["Documento", value("sender-document")],
+      ["Correo", value("sender-email")], ["WhatsApp", readPhone()]
+    ]],
+    ["Transferencia y pago", [
+      ["Envías", formatMoney(amount, quote.origin)],
+      ["Recibe", formatMoney(roundCurrency(amount * quote.rate, quote.destination), quote.destination)],
+      ["Medio de pago", value("origin-bank")], ["Titular del pago", value("payer-name")], ["Correo del pago", value("payer-email")],
+      ["Referencia", value("reference")]
+    ]],
+    ["Destinatario", [
+      ["Nombre", value("recipient-name")], ["Documento", value("recipient-document")], ["Banco", selectedRecipientBank()],
+      ["Método de recepción", selectedAccountType()], [$("account-label").textContent, value("recipient-account")],
+      ["Correo", value("recipient-email")]
+    ]]
+  ];
+  $("review-sections").replaceChildren(...sections.map(([title, fields], index) => {
+    const section = document.createElement("section");
+    const header = document.createElement("div");
+    header.className = "review-section-header";
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    const edit = document.createElement("button");
+    edit.className = "button btn-glass-secondary";
+    edit.type = "button";
+    edit.textContent = "Editar";
+    edit.setAttribute("aria-label", "Editar " + title.toLowerCase());
+    edit.addEventListener("click", () => {
+      $("review-dialog").close("edit");
+      showStep(index);
+    });
+    header.append(heading, edit);
+    const list = document.createElement("dl");
+    for (const [label, data] of fields) {
+      if (!data) continue;
+      const term = document.createElement("dt");
+      const detail = document.createElement("dd");
+      term.textContent = label;
+      detail.textContent = data;
+      list.append(term, detail);
+    }
+    section.append(header, list);
+    return section;
+  }));
+  const dialog = $("review-dialog");
+  dialog.returnValue = "";
+  dialog.showModal();
+  $("review-title").focus();
+  if (previewMode) setPreviewScreen("revision");
+  else trackView("revision", $("review-title").textContent);
 }
 
 function isConfigured() {
@@ -602,9 +751,13 @@ function buildAttempt(day) {
 function buildPayload(attempt, usdRate) {
   const value = (id) => $(id).value.trim();
   const amount = readAmount();
+  const ve = destinationSelect.value === "VE";
+  const accountType = selectedAccountType();
   return {
     ...attempt,
+    formVersion: 2,
     senderName: value("sender-name"),
+    senderNationality: value("sender-nationality"),
     senderDocument: value("sender-document"),
     senderEmail: value("sender-email"),
     senderPhone: readPhone(),
@@ -615,11 +768,15 @@ function buildPayload(attempt, usdRate) {
     rate: quote.rate,
     quoteDay: quote.day,
     originBank: value("origin-bank"),
+    payerName: value("payer-name"),
+    payerEmail: value("payer-email"),
     reference: value("reference"),
     recipientName: value("recipient-name"),
     recipientDocument: value("recipient-document"),
-    recipientBank: value("recipient-bank"),
-    accountType: selectedAccountType(),
+    recipientBank: selectedRecipientBank(),
+    recipientBankCode: ve ? value("recipient-bank-ve") : "",
+    deliveryMethod: ve ? accountType : "",
+    accountType: ve ? (accountType === PAYMENT_MOBILE_VE ? WALLET_TYPE : "Cuenta Corriente") : accountType,
     accountNumber: value("recipient-account"),
     recipientEmail: value("recipient-email")
   };
@@ -635,7 +792,7 @@ function setSubmitting(value) {
   panels[2].inert = value || Boolean(pendingAttempt);
   $("next").textContent = value ? "Registrando…"
     : step < panels.length - 1 ? "Continuar"
-      : pendingAttempt ? "Verificar registro" : "Registrar transferencia";
+      : pendingAttempt ? "Verificar registro" : "Revisar solicitud";
 }
 
 function showQuoteReview(message) {
@@ -693,7 +850,11 @@ async function registerTransfer() {
       if (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote)) {
         pendingAttempt = null;
         const updated = result.quote;
-        serverQuotes.set(`${updated.origin}:${updated.destination}`, updated);
+        const pair = `${updated.origin}:${updated.destination}`;
+        if (updated.source === "manual") siteSettings.manualRates[pair] = updated.rate;
+        else delete siteSettings.manualRates[pair];
+        serverQuotes.set(pair, updated);
+        settingsUntil = 0;
         quote = updated;
         updateCalculator();
         showQuoteReview("La tasa cambió. Revisa el monto actualizado antes de continuar.");
@@ -718,7 +879,7 @@ async function registerTransfer() {
 function validServerQuote(value) {
   return value && currencyByCode[value.origin] && currencyByCode[value.destination] &&
     /^\d{4}-\d{2}-\d{2}$/.test(value.day) && Number.isFinite(value.rate) && value.rate > 0 &&
-    ["live", "fallback", "local"].includes(value.source);
+    ["live", "fallback", "local", "manual"].includes(value.source);
 }
 
 function updateLocation(id = "", receiptToken = "") {
@@ -774,6 +935,8 @@ function renderTracking(result) {
   renderDeposit(result, completed);
   $("copy-link").disabled = false;
   $("contact").hidden = false;
+  $("save-tracking").hidden = previewMode;
+  updateOperatorLinks(result.operatorWhatsapp);
   const status = completed === 1 && result.comprobanteRecibido ? "receipt_in_review" : TRACKING_VIEWS[completed - 1];
   if (status !== trackedStatus) {
     trackedStatus = status;
@@ -971,6 +1134,14 @@ async function submitReceipt(event) {
   }
 }
 
+function updateOperatorLinks(phone) {
+  const digits = /^[1-9]\d{6,14}$/.test(phone) ? phone : CONFIG.OPERATOR_WHATSAPP;
+  const message = `Hola, acabo de registrar la solicitud ${trackingId} en Transferencias Express.`;
+  const receiptMessage = `Hola, adjunto el comprobante de pago de la solicitud ${trackingId} en Transferencias Express.`;
+  $("contact").href = previewMode ? "#preview-controls" : `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  $("receipt-whatsapp").href = previewMode ? "#preview-controls" : `https://wa.me/${digits}?text=${encodeURIComponent(receiptMessage)}`;
+}
+
 function openTracking(id, record = null, receiptToken = "") {
   trackingRequest?.abort();
   trackingRequest = null;
@@ -984,6 +1155,8 @@ function openTracking(id, record = null, receiptToken = "") {
   $("tracking-amounts").hidden = true;
   $("tracking-details").hidden = true;
   $("contact").hidden = true;
+  $("save-tracking").hidden = true;
+  $("saved-tracking").hidden = true;
   $("copy-link").disabled = true;
   $("refresh").removeAttribute("aria-busy");
   $("refresh").disabled = !ID_PATTERN.test(id);
@@ -997,10 +1170,7 @@ function openTracking(id, record = null, receiptToken = "") {
   }
 
   updateLocation(id, trackingReceiptToken);
-  const message = `Hola, acabo de registrar la solicitud ${id} en Transferencias Express.`;
-  $("contact").href = previewMode ? "#preview-controls" : `https://wa.me/${CONFIG.OPERATOR_WHATSAPP}?text=${encodeURIComponent(message)}`;
-  const receiptMessage = `Hola, adjunto el comprobante de pago de la solicitud ${id} en Transferencias Express.`;
-  $("receipt-whatsapp").href = previewMode ? "#preview-controls" : `https://wa.me/${CONFIG.OPERATOR_WHATSAPP}?text=${encodeURIComponent(receiptMessage)}`;
+  updateOperatorLinks();
   showTrackingMessage();
   if (record) renderTracking(record);
   else void refreshTracking();
@@ -1096,6 +1266,38 @@ async function copyTrackingLink() {
   }
 }
 
+function showSavedTracking() {
+  if (previewMode) return;
+  $("saved-tracking").hidden = true;
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_TRACKING_KEY));
+    if (!saved) return;
+    if (!ID_PATTERN.test(saved.id) || !Number.isFinite(saved.until) || saved.until <= Date.now()) {
+      localStorage.removeItem(LAST_TRACKING_KEY);
+      return;
+    }
+    const url = new URL("./", window.location.href);
+    url.searchParams.set("id", saved.id);
+    if (RECEIPT_TOKEN_PATTERN.test(saved.token)) url.hash = "comprobante=" + saved.token;
+    $("resume-tracking").href = url;
+    $("saved-tracking").hidden = false;
+  } catch {
+    // El navegador puede bloquear el almacenamiento.
+  }
+}
+
+function rememberTracking() {
+  if (previewMode || !ID_PATTERN.test(trackingId)) return;
+  try {
+    localStorage.setItem(LAST_TRACKING_KEY, JSON.stringify({
+      id: trackingId, token: trackingReceiptToken, until: Date.now() + 86400000
+    }));
+    showTrackingMessage("Solicitud guardada por 24 horas en este dispositivo.");
+  } catch {
+    showTrackingMessage("No pudimos guardarla aquí. Puedes copiar el enlace.", true);
+  }
+}
+
 function resetWizard() {
   wizard.reset();
   originSelect.value = "CL";
@@ -1108,6 +1310,8 @@ function resetWizard() {
   if (previewMode) fillPreviewWizard();
   updateAccountField();
   updateCountryLabels();
+  updatePaymentMethods();
+  if (previewMode) $("origin-bank").value = DEFAULT_PAYMENT_METHOD;
   updateCalculator();
   showStep(0, false);
 }
@@ -1126,10 +1330,13 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
   wizard.hidden = false;
   showStep(targetStep);
   setSubmitting(false);
+  showSavedTracking();
   if (pendingAttempt) showWizardMessage("Verifica el registro para confirmar el estado de la misma solicitud.");
 }
 
 populateSelectors();
+for (const [code, bank] of BANKS_VE) $("recipient-bank-ve").add(new Option(`${code} · ${bank}`, code));
+updatePaymentMethods();
 updateAccountField();
 showStep(0, false);
 installGlassMotion();
@@ -1169,7 +1376,7 @@ wizard.addEventListener("change", (event) => {
     void updateQuote();
     trackQuotePair();
   }
-  if (event.target.name === "account-type") updateAccountField();
+  if (event.target === destinationSelect || ["account-type", "account-type-ve"].includes(event.target.name)) updateAccountField();
 });
 
 let swapAngle = 0;
@@ -1184,6 +1391,7 @@ $("swap").addEventListener("click", () => {
   if (COUNTRIES[originSelect.value].decimals === 0) amountInput.value = amountInput.value.split(",")[0];
   formatAmountInput();
   updateCountryLabels();
+  updateAccountField();
   void updateQuote();
   trackQuotePair();
 });
@@ -1198,7 +1406,23 @@ wizard.addEventListener("submit", (event) => {
   if (!validateFields(step)) return;
   if (step === 1) acceptedQuote = quote;
   if (step < panels.length - 1) showStep(step + 1);
-  else void registerTransfer();
+  else openReview();
+});
+$("use-sender-data").addEventListener("click", () => {
+  $("payer-name").value = $("sender-name").value.trim();
+  $("payer-email").value = $("sender-email").value.trim();
+  clearFieldErrors();
+});
+$("review-cancel").addEventListener("click", () => $("review-dialog").close());
+$("review-confirm").addEventListener("click", () => {
+  $("review-dialog").close("confirm");
+  void registerTransfer();
+});
+$("review-dialog").addEventListener("close", (event) => {
+  if (!event.target.open) $("review-sections").replaceChildren();
+  if (event.target.returnValue !== "" || wizard.hidden) return;
+  if (previewMode) setPreviewScreen(WIZARD_VIEWS[step]);
+  else trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
 });
 $("back").addEventListener("click", () => { if (step > 0 && !submitting) showStep(step - 1); });
 $("lookup-toggle").addEventListener("click", () => setLookupOpen($("lookup-form").hidden));
@@ -1226,6 +1450,12 @@ $("home-link").addEventListener("click", (event) => {
 $("refresh").addEventListener("click", () => void refreshTracking(true));
 $("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
+$("save-tracking").addEventListener("click", rememberTracking);
+$("forget-tracking").addEventListener("click", () => {
+  try { localStorage.removeItem(LAST_TRACKING_KEY); } catch { /* Almacenamiento no disponible. */ }
+  $("saved-tracking").hidden = true;
+  $("home-link").focus();
+});
 $("copy-deposit-amount").addEventListener("click", (event) => void copyDeposit(depositCopy?.amount, event.currentTarget, "amount"));
 $("copy-all-deposit").addEventListener("click", (event) => void copyDeposit(depositCopy?.all, event.currentTarget, "all"));
 $("deposit-fields-list").addEventListener("click", (event) => {
@@ -1262,5 +1492,8 @@ if (previewMode) {
   const directId = pageParams.get("id");
   const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
   if (directId !== null) openTracking(directId.trim().toUpperCase(), null, directToken);
-  else trackView(WIZARD_VIEWS[0], $("sender-title").textContent);
+  else {
+    showSavedTracking();
+    trackView(WIZARD_VIEWS[0], $("sender-title").textContent);
+  }
 }

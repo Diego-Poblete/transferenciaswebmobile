@@ -59,6 +59,8 @@ En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el 
 
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
+La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.
+
 ## Contraste y acceso
 
 - Verifica 4,5:1 para texto normal y 3:1 para texto grande, indicadores de foco y límites necesarios de controles. Mide sobre el punto más exigente del degradado o la superficie compuesta. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)

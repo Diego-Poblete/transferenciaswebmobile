@@ -427,7 +427,7 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   border-color: var(--input-outline);
 }
 .action-row .button-primary, .tracking-bar .button { flex: 1; }
-.action-row .button-back { flex: 0 0 var(--control-size); padding-inline: 0; font-size: 1.3rem; }
+.action-row .button-back { flex: 0 0 auto; }
 .button-whatsapp, .btn-whatsapp-glow {
   border-color: var(--emerald-border);
   background: linear-gradient(135deg, var(--emerald-start), var(--emerald-end));
@@ -450,6 +450,17 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .preview-controls p { color: var(--text-secondary); font-size: 0.875rem; }
 .preview-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.55rem; }
 .preview-picker select { width: 100%; min-width: 0; }
+.order-review > p { color: var(--text-secondary); margin: 0.5rem 0 1rem; }
+.order-review section { border-top: 1px solid var(--glass-border); padding: 0.75rem 0; }
+.review-section-header, .review-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.review-section-header { justify-content: space-between; align-items: center; }
+.review-actions > button { flex: 1 1 auto; }
+.order-review dl { margin: 0; }
+.order-review dt { color: var(--text-secondary); font-size: 0.875rem; margin-top: 0.35rem; }
+.order-review dd { margin: 0; overflow-wrap: anywhere; }
+.saved-tracking { display: grid; gap: 0.5rem; margin: 0.95rem var(--gutter) 0; }
+.saved-tracking h2 { font-size: 1.05rem; }
+#save-tracking { width: 100%; margin-top: 0.55rem; }
 .tracking-card, .payment-card { margin-bottom: 0.95rem; }
 .deposit-card { display: grid; gap: 0.9rem; margin-bottom: 0.95rem; }
 .deposit-header { display: grid; gap: 0.5rem; }

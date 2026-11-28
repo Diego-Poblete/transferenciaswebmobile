@@ -3,6 +3,7 @@
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
+  SETTINGS_SHEET_NAME: "Configuracion",
   OPERATORS_SHEET_NAME: "Operadores",
   RECEIPTS_SHEET_NAME: "Comprobantes",
   RECEIPTS_FOLDER_NAME: "Comprobantes Transferencias Express",
@@ -35,6 +36,12 @@ const PAYMENT_ACCOUNT_HEADER = "Cuenta Pago Asignada";
 const ORDER_RECEIPT_HEADER = "Comprobante Pago";
 const PAYMENT_ACCOUNT_COLUMN = 25;
 const ORDER_RECEIPT_COLUMN = 26;
+const ORDER_OPERATOR_HEADER = "Operador a cargo";
+const ORDER_DETAIL_HEADERS = ["Nacionalidad", "Titular del medio de pago", "Correo del medio de pago"];
+const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
+const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
+const PAYMENT_MOBILE_VE = "Pago Móvil";
+const BANK_CODES_VE = new Set("0102 0104 0105 0108 0114 0115 0128 0134 0137 0138 0146 0151 0156 0157 0163 0166 0168 0169 0171 0172 0173 0174 0175 0177 0178 0191 0601".split(" "));
 const PAYMENT_ACCOUNT_HEADERS = [
   "ID Regla", "Activa", "Prioridad", "Moneda Origen", "Evaluar Monto En", "Monto Mínimo", "Monto Máximo",
   "Alias Cuenta", "Banco o Plataforma", "Tipo de Cuenta", "Número de Cuenta / Dato", "Titular",
@@ -81,7 +88,9 @@ function instalarTriggers() {
     const sheet = prepareSheet_(spreadsheet);
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
     ensureOrderPaymentColumns_(sheet);
+    ensureOrderDetailColumns_(sheet);
     preparePaymentAccountsSheet_(spreadsheet);
+    prepareOperationalSettings_(spreadsheet);
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
@@ -116,8 +125,9 @@ function doPost(event) {
       if (existing) return json_(existing);
     }
 
-    const order = validateOrder_(payload);
-    const quote = getQuote_(order.originCurrency, order.destinationCurrency);
+    const settings = readOperationalSettings_(sheet.getParent());
+    const order = validateOrder_(payload, settings);
+    const quote = getQuote_(order.originCurrency, order.destinationCurrency, settings.manualRates);
     if (payload.quoteDay !== quote.day || payload.rate !== quote.rate) {
       return json_(failure_("QUOTE_CHANGED", "La tasa cambió. Revisa la cotización actualizada.", { quote }));
     }
@@ -146,14 +156,15 @@ function doPost(event) {
       if (payload.receiptToken) {
         note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
         try {
-          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.originAmount, usdEquivalent, sheet.getParent());
+          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.originAmount, usdEquivalent,
+            sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
         } catch (error) {
           console.error("No fue posible evaluar Cuentas_Pago: " + error.message);
         }
       }
       writeOrder_(sheet, index, order, note);
       sendPendingEmails_(sheet, index, order, note);
-      return publicOrder_(order, note, Boolean(note.receiptTokenHash));
+      return publicOrder_(order, note, Boolean(note.receiptTokenHash), orderContact_(sheet, index));
     }));
   } catch (error) {
     return json_(apiError_(error));
@@ -161,6 +172,13 @@ function doPost(event) {
 }
 
 function doGet(event) {
+  if (event?.parameter?.config === "1") {
+    try {
+      return json_({ ok: true, ...readOperationalSettings_(getSheet_().getParent()) });
+    } catch (error) {
+      return json_(apiError_(error));
+    }
+  }
   const id = String(event?.parameter?.id || "").trim().toUpperCase();
   if (!ID_PATTERN.test(id)) return json_(failure_("INVALID_REQUEST", "Ingresa un código con el formato TRF-AAAAMMDD-1234."));
 
@@ -169,7 +187,8 @@ function doGet(event) {
     const index = findRow_(sheet, id);
     if (!index) return json_(failure_("NOT_FOUND", "La solicitud no existe."));
     const note = readNote_(sheet, index);
-    return json_(publicOrder_(readOrder_(sheet, index), note, hasReceiptAccess_(note, event?.parameter?.depositToken)));
+    const privateAccess = hasReceiptAccess_(note, event?.parameter?.depositToken);
+    return json_(publicOrder_(readOrder_(sheet, index), note, privateAccess, privateAccess ? orderContact_(sheet, index) : ""));
   } catch (error) {
     return json_(apiError_(error));
   }
@@ -286,6 +305,8 @@ function prepareOperatorsSheet_(spreadsheet) {
   } else if (!header.getValues()[0].every((label, index) => label === OPERATOR_HEADERS[index])) {
     throw new Error("Los encabezados de Operadores deben ser Correo electrónico y WhatsApp.");
   }
+  if (sheet.getRange(1, 3).getValue() === "") sheet.getRange(1, 3).setValue("Nombre");
+  if (sheet.getRange(1, 4).getValue() === "") sheet.getRange(1, 4).setValue("Principal");
   return sheet;
 }
 
@@ -294,8 +315,9 @@ function readOperators_(spreadsheet) {
   const count = sheet.getLastRow() - 1;
   if (count < 1) return [];
   const operators = new Map();
-  const rows = sheet.getRange(2, 1, count, OPERATOR_HEADERS.length).getValues();
-  rows.forEach(([rawEmail, rawPhone], index) => {
+  const extra = sheet.getRange(1, 3, 1, 2).getValues()[0];
+  const rows = sheet.getRange(2, 1, count, 4).getValues();
+  rows.forEach(([rawEmail, rawPhone, name, primary], index) => {
     const email = String(rawEmail).trim().toLowerCase();
     const digits = String(rawPhone).replace(/[\s().-]/g, "").replace(/^\+/, "");
     if (!email && !rawPhone) return;
@@ -303,9 +325,70 @@ function readOperators_(spreadsheet) {
       console.warn(`Revisa el correo y el WhatsApp en la fila ${index + 2} de Operadores.`);
       return;
     }
-    if (!operators.has(email)) operators.set(email, { email, phone: "+" + digits });
+    if (!operators.has(email)) operators.set(email, { email, phone: "+" + digits,
+      name: extra[0] === "Nombre" ? String(name).trim() : "",
+      primary: extra[1] === "Principal" && String(primary).trim().toUpperCase() === "SI" });
   });
   return Array.from(operators.values());
+}
+
+function orderContact_(sheet, index) {
+  try {
+    const operators = readOperators_(sheet.getParent());
+    const width = sheet.getLastColumn();
+    const headers = sheet.getRange(1, 1, 1, width).getValues()[0];
+    const operatorColumn = headers.indexOf(ORDER_OPERATOR_HEADER) + 1;
+    const assigned = operatorColumn ? String(sheet.getRange(index, operatorColumn).getValue()).trim() : "";
+    const normalize = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const match = operators.find((operator) => assigned && [operator.name, operator.email].some((value) =>
+      normalize(value) === normalize(assigned)));
+    const contact = match || operators.find((operator) => operator.primary);
+    return contact ? contact.phone.slice(1) : "";
+  } catch (error) {
+    console.warn("No fue posible resolver el operador a cargo: " + error.message);
+    return "";
+  }
+}
+
+function prepareOperationalSettings_(spreadsheet) {
+  const sheet = spreadsheet.getSheetByName(CONFIG.SETTINGS_SHEET_NAME) || spreadsheet.insertSheet(CONFIG.SETTINGS_SHEET_NAME);
+  if (!sheet.getLastRow()) {
+    sheet.getRange(1, 1, 5, SETTINGS_HEADERS.length).setValues([
+      SETTINGS_HEADERS,
+      ["MEDIO_PAGO", "TODOS", "", DEFAULT_PAYMENT_METHOD, "SI"],
+      ["MEDIO_PAGO", "US", "", "Zelle", "NO"],
+      ["MEDIO_PAGO", "US", "", "Transferencia BofA", "NO"],
+      ["TASA", "CLP", "VES", "", "NO"]
+    ]);
+    sheet.getRange(1, 1, 1, SETTINGS_HEADERS.length).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  }
+}
+
+function readOperationalSettings_(spreadsheet) {
+  const result = { paymentMethods: { TODOS: [] }, manualRates: {} };
+  const sheet = spreadsheet.getSheetByName(CONFIG.SETTINGS_SHEET_NAME);
+  if (!sheet || !sheet.getLastRow()) {
+    result.paymentMethods.TODOS = [DEFAULT_PAYMENT_METHOD];
+    return result;
+  }
+  const [headers, ...rows] = sheet.getRange(1, 1, sheet.getLastRow(), SETTINGS_HEADERS.length).getValues();
+  if (!headers.every((value, i) => value === SETTINGS_HEADERS[i])) throw new Error("Revisa los encabezados de Configuracion.");
+  for (const [type, origin, destination, value, active] of rows) {
+    if (String(active).trim().toUpperCase() !== "SI") continue;
+    if (type === "MEDIO_PAGO" && (origin === "TODOS" || Object.prototype.hasOwnProperty.call(COUNTRIES, origin)) &&
+        typeof value === "string" && value.trim() && value.length <= 120) {
+      (result.paymentMethods[origin] ||= []).push(value.trim());
+    } else if (type === "TASA") {
+      if (origin === destination ||
+          ![origin, destination].every((code) => Object.prototype.hasOwnProperty.call(CONFIG.FALLBACK_RATES_USD, code)) ||
+          typeof value !== "number" || value <= 0 || !Number.isFinite(value)) {
+        throw new Error("Revisa los códigos de moneda y el valor numérico de las tasas activas en Configuracion.");
+      }
+      result.manualRates[`${origin}:${destination}`] = value;
+    }
+  }
+  return result;
 }
 
 function prepareReceiptsSheet_(spreadsheet) {
@@ -354,16 +437,22 @@ function ensureOrderPaymentColumns_(sheet) {
   ensureOrderColumn_(sheet, ORDER_RECEIPT_HEADER, ORDER_RECEIPT_COLUMN);
 }
 
+function ensureOrderDetailColumns_(sheet) {
+  ensureOrderColumn_(sheet, ORDER_OPERATOR_HEADER, ORDER_RECEIPT_COLUMN + 1);
+  ORDER_DETAIL_HEADERS.forEach((header, i) => ensureOrderColumn_(sheet, header, ORDER_RECEIPT_COLUMN + 2 + i));
+}
+
 function preparePaymentAccountsSheet_(spreadsheet) {
   const name = CONFIG.PAYMENT_ACCOUNTS_SHEET_NAME;
   const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
   const width = PAYMENT_ACCOUNT_HEADERS.length;
-  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  if (sheet.getMaxColumns() <= width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width + 1 - sheet.getMaxColumns());
   const header = sheet.getRange(1, 1, 1, width);
   if (sheet.getLastRow() > 0) {
     if (!header.getValues()[0].every((label, i) => label === PAYMENT_ACCOUNT_HEADERS[i])) {
       throw new Error("Revisa los encabezados de Cuentas_Pago antes de usar las reglas.");
     }
+    if (!sheet.getRange(1, width + 1).getValue()) sheet.getRange(1, width + 1).setValue("Medio de pago").setFontWeight("bold");
     return sheet;
   }
 
@@ -386,22 +475,26 @@ function preparePaymentAccountsSheet_(spreadsheet) {
   sheet.getRange(2, 1, PAYMENT_ACCOUNT_EXAMPLES.length, width).setValues(PAYMENT_ACCOUNT_EXAMPLES);
   sheet.getRange(2, 11, PAYMENT_ACCOUNT_EXAMPLES.length, 1)
     .setNote("Dato de muestra. Sustituye el número y el documento de ejemplo por datos bancarios verificados.");
+  sheet.getRange(1, width + 1).setValue("Medio de pago").setFontWeight("bold");
   return sheet;
 }
 
-function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent()) {
+function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent(), paymentMethod = "") {
   const sheet = preparePaymentAccountsSheet_(spreadsheet);
   const rowCount = sheet.getLastRow() - 1;
   if (rowCount < 1) return null;
 
-  const rules = sheet.getRange(2, 1, rowCount, PAYMENT_ACCOUNT_HEADERS.length);
+  const methodColumn = PAYMENT_ACCOUNT_HEADERS.length + 1;
+  const hasMethods = sheet.getRange(1, methodColumn).getValue() === "Medio de pago";
+  const rules = sheet.getRange(2, 1, rowCount, hasMethods ? methodColumn : PAYMENT_ACCOUNT_HEADERS.length);
   const raw = rules.getValues();
   const display = rules.getDisplayValues();
   const candidates = [];
   raw.forEach((row, index) => {
-    const [id, active, , currency, mode, , , alias, bank, accountType, accountNumber, holder, document, email, instructions] =
+    const [id, active, , currency, mode, , , alias, bank, accountType, accountNumber, holder, document, email, instructions, method] =
       display[index].map((value) => value.trim());
     if (active !== "SI" || (currency !== "TODAS" && currency !== monedaOrigen)) return;
+    if (method ? method !== paymentMethod : (paymentMethod && paymentMethod !== DEFAULT_PAYMENT_METHOD)) return;
     const priority = Number(row[2]);
     const min = row[5] === "" ? 0 : Number(row[5]);
     const max = row[6] === "" ? Infinity : Number(row[6]);
@@ -476,7 +569,7 @@ function uploadReceipt_(payload) {
     const receiptCell = sheet.getRange(index, ORDER_RECEIPT_COLUMN);
     if (receiptCell.getValue() !== note.receiptUrl) receiptCell.setValue(note.receiptUrl);
     sendPendingEmails_(sheet, index, order, note);
-    return publicOrder_(order, note, true);
+    return publicOrder_(order, note, true, orderContact_(sheet, index));
   });
 }
 
@@ -535,7 +628,8 @@ function replay_(sheet, payload) {
 
   const order = readOrder_(sheet, index);
   sendPendingEmails_(sheet, index, order, note);
-  return publicOrder_(order, note, hasReceiptAccess_(note, payload.receiptToken));
+  const privateAccess = hasReceiptAccess_(note, payload.receiptToken);
+  return publicOrder_(order, note, privateAccess, privateAccess ? orderContact_(sheet, index) : "");
 }
 
 function readNote_(sheet, index) {
@@ -553,16 +647,18 @@ function saveNote_(sheet, index, note) {
 
 function writeOrder_(sheet, index, order, note) {
   ensureOrderPaymentColumns_(sheet);
+  ensureOrderDetailColumns_(sheet);
   if (index > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
   sheet.getRange(index, COLUMN.DATE).setNumberFormat("yyyy-mm-dd hh:mm:ss");
   sheet.getRange(index, COLUMN.STATUS).setDataValidation(statusValidation_());
   sheet.getRange(index, 6, 1, 6).setNumberFormat("@");
   sheet.getRange(index, 14, 1, 2).setNumberFormat("@");
   sheet.getRange(index, 17, 1, 8).setNumberFormat("@");
+  sheet.getRange(index, ORDER_RECEIPT_COLUMN + 2, 1, ORDER_DETAIL_HEADERS.length).setNumberFormat("@");
   saveNote_(sheet, index, note);
 
   const [confirmLink, finalLink] = whatsAppLinks_(order);
-  sheet.getRange(index, 1, 1, PAYMENT_ACCOUNT_COLUMN).setValues([[
+  sheet.getRange(index, 1, 1, ORDER_RECEIPT_COLUMN + 1 + ORDER_DETAIL_HEADERS.length).setValues([[
     order.id, order.date, order.status, hyperlink_(confirmLink, "Confirmar Datos"),
     hyperlink_(finalLink, "Transferencia Lista"), sheetText_(order.senderName),
     sheetText_(order.senderDocument), sheetText_(order.senderEmail), sheetText_(order.senderPhone),
@@ -570,7 +666,8 @@ function writeOrder_(sheet, index, order, note) {
     order.destinationCurrency, order.destinationAmount, sheetText_(order.originBank), sheetText_(order.reference),
     sheetText_(order.recipientName), sheetText_(order.recipientDocument), sheetText_(order.recipientBank),
     order.accountType, sheetText_(order.accountNumber), sheetText_(order.recipientEmail),
-    note.depositAccount ? sheetText_(note.depositAccount.id + " - " + note.depositAccount.bank) : ""
+    note.depositAccount ? sheetText_(note.depositAccount.id + " - " + note.depositAccount.bank) : "",
+    "", "", ...[order.senderNationality, order.payerName, order.payerEmail].map(sheetText_)
   ]]);
   SpreadsheetApp.flush();
 }
@@ -580,10 +677,15 @@ function readOrder_(sheet, index) {
     originCurrency, originAmount, rate, destinationCountry, destinationCurrency, destinationAmount,
     originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber,
     recipientEmail] = sheet.getRange(index, 1, 1, HEADERS.length).getValues()[0];
+  const firstExtra = ORDER_RECEIPT_COLUMN + 2;
+  const [senderNationality = "", payerName = "", payerEmail = ""] = sheet.getLastColumn() >= firstExtra + 2 &&
+    sheet.getRange(1, firstExtra).getValue() === ORDER_DETAIL_HEADERS[0] ?
+    sheet.getRange(index, firstExtra, 1, ORDER_DETAIL_HEADERS.length).getValues()[0] : [];
   return {
     id, date, status: normalizeStatus_(status), senderName, senderDocument, senderEmail, senderPhone, originCountry,
     originCurrency, originAmount, rate, destinationCountry, destinationCurrency, destinationAmount,
-    originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber, recipientEmail
+    originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber, recipientEmail,
+    senderNationality, payerName, payerEmail
   };
 }
 
@@ -592,7 +694,7 @@ function sheetText_(value) {
   return /^[=+@'\-]/.test(value) ? "'" + value : value;
 }
 
-function publicOrder_(order, note = {}, mayReadDeposit = false) {
+function publicOrder_(order, note = {}, mayReadDeposit = false, operatorWhatsapp = "") {
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
   const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
   return {
@@ -606,6 +708,7 @@ function publicOrder_(order, note = {}, mayReadDeposit = false) {
     monedaDestino: order.destinationCurrency,
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
+    ...(mayReadDeposit && operatorWhatsapp ? { operatorWhatsapp } : {}),
     ...(order.status === STATUSES[0] ? {
       depositAccount: mayReadDeposit ? note.depositAccount ?? null : null,
       ...(note.depositAccount && !mayReadDeposit ? { depositAccess: "original-link" } : {})
@@ -632,7 +735,7 @@ function parseRequest_(event) {
   return { payload, length: body.length };
 }
 
-function validateOrder_(payload) {
+function validateOrder_(payload, settings = { paymentMethods: { TODOS: [DEFAULT_PAYMENT_METHOD] } }) {
   const origin = COUNTRIES[payload.originCountry];
   const destination = COUNTRIES[payload.destinationCountry];
   if (!origin?.currency || !destination?.currency) invalid_("Selecciona un país válido de origen y de destino.");
@@ -650,19 +753,41 @@ function validateOrder_(payload) {
   const senderPhone = field_(payload, "senderPhone", "WhatsApp del remitente", 24);
   const senderEmail = field_(payload, "senderEmail", "correo del remitente", 254);
   const recipientEmail = field_(payload, "recipientEmail", "correo del destinatario", 254, true);
-  const accountType = field_(payload, "accountType", "tipo de cuenta", 50);
-  const accountNumber = field_(payload, "accountNumber", "número o llave de la cuenta", 120);
+  let accountType = field_(payload, "accountType", "tipo de cuenta", 50);
+  let accountNumber = field_(payload, "accountNumber", "número o llave de la cuenta", 120);
+  const modern = payload.formVersion === 2;
+  const senderNationality = field_(payload, "senderNationality", "nacionalidad del remitente", 60, !modern);
+  const payerName = field_(payload, "payerName", "titular del medio de pago", 120, !modern);
+  const payerEmail = field_(payload, "payerEmail", "correo del medio de pago", 254, !modern);
+  const originBank = field_(payload, "originBank", "medio de pago de origen", 120);
+  const recipientBank = field_(payload, "recipientBank", "banco de destino", 120);
   if (!PHONE_PATTERN.test(senderPhone)) invalid_("El número de WhatsApp es inválido.");
-  if (!EMAIL_PATTERN.test(senderEmail) || (recipientEmail && !EMAIL_PATTERN.test(recipientEmail))) {
+  if (!EMAIL_PATTERN.test(senderEmail) || (recipientEmail && !EMAIL_PATTERN.test(recipientEmail)) ||
+      (payerEmail && !EMAIL_PATTERN.test(payerEmail))) {
     invalid_("Revisa el formato de los correos electrónicos.");
   }
-  if (!ACCOUNT_TYPES.includes(accountType) || (accountType !== WALLET_TYPE && !/^\d[\d -]*$/.test(accountNumber))) {
+  if (modern && ![...(settings.paymentMethods.TODOS || []), ...(settings.paymentMethods[payload.originCountry] || [])].includes(originBank)) {
+    invalid_("El medio de pago ya no está disponible. Elige otro en el paso Transferencia.");
+  }
+  if (modern && payload.destinationCountry === "VE") {
+    const code = field_(payload, "recipientBankCode", "código del banco venezolano", 4);
+    accountType = field_(payload, "deliveryMethod", "método de recepción", 50);
+    accountNumber = accountNumber.replace(/[\s-]/g, "");
+    if (!BANK_CODES_VE.has(code) || !recipientBank.startsWith(code + " · ")) invalid_("Selecciona un banco venezolano válido.");
+    if (accountType === PAYMENT_MOBILE_VE) {
+      if (!/^(?:0|\+?58)?4\d{9}$/.test(accountNumber)) invalid_("Revisa el teléfono de Pago Móvil.");
+      accountNumber = "0" + accountNumber.slice(-10);
+    } else if (accountType !== DEFAULT_PAYMENT_METHOD || !/^\d{20}$/.test(accountNumber) || !accountNumber.startsWith(code)) {
+      invalid_("Revisa los 20 dígitos de la cuenta y el código del banco.");
+    }
+  } else if (!ACCOUNT_TYPES.includes(accountType) || (accountType !== WALLET_TYPE && !/^\d[\d -]*$/.test(accountNumber))) {
     invalid_("Revisa el tipo y número de cuenta del destinatario.");
   }
 
   return {
     senderName: field_(payload, "senderName", "nombre del remitente", 120),
     senderDocument: field_(payload, "senderDocument", "documento del remitente", 50),
+    senderNationality, payerName, payerEmail,
     senderEmail,
     senderPhone,
     originCountry: origin.name,
@@ -670,11 +795,11 @@ function validateOrder_(payload) {
     originAmount: amount,
     destinationCountry: destination.name,
     destinationCurrency: destination.currency,
-    originBank: field_(payload, "originBank", "banco o medio de pago de origen", 120),
+    originBank,
     reference: field_(payload, "reference", "referencia", 180, true),
     recipientName: field_(payload, "recipientName", "nombre del destinatario", 120),
     recipientDocument: field_(payload, "recipientDocument", "documento del destinatario", 50),
-    recipientBank: field_(payload, "recipientBank", "banco de destino", 120),
+    recipientBank,
     accountType,
     accountNumber,
     recipientEmail
@@ -696,11 +821,13 @@ function roundCurrency_(value, currency) {
   return Math.round((value + Number.EPSILON * value) * unit) / unit;
 }
 
-function getQuote_(origin, destination) {
+function getQuote_(origin, destination, manualRates = {}) {
   const day = Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd");
   if (origin === destination) {
     return { origin, destination, day, rate: 1, source: "local", ...(origin === "USD" ? { usdRate: 1 } : {}) };
   }
+  const manual = manualRates[`${origin}:${destination}`];
+  if (manual) return { origin, destination, day, rate: manual, source: "manual" };
 
   const cache = CacheService.getScriptCache();
   const key = `rates-v1:${day}:${origin}`;
@@ -844,13 +971,14 @@ function emailOperatorReceived_(order, link, operator, depositAccount) {
       ["Estado", order.status]
     ]],
     ["Remitente", [
-      ["Nombre", order.senderName], ["Documento", order.senderDocument],
+      ["Nombre", order.senderName], ["Nacionalidad", order.senderNationality], ["Documento", order.senderDocument],
       ["Correo", order.senderEmail], ["WhatsApp", order.senderPhone]
     ]],
     ["Transferencia", [
       ["Envía", `${sent} (${order.originCountry})`], ["Tasa del día", rateText_(order)],
       ["Recibe", `${money_(order.destinationAmount, order.destinationCurrency)} (${order.destinationCountry})`],
-      ["Banco de origen", order.originBank], ["Referencia", order.reference],
+      ["Medio de pago", order.originBank], ["Titular del medio de pago", order.payerName],
+      ["Correo del medio de pago", order.payerEmail], ["Referencia", order.reference],
       ["Cuenta de pago", depositAccount ? `${depositAccount.id} - ${depositAccount.bank} (${depositAccount.alias})` : "Coordinar con el remitente"]
     ]],
     ["Destinatario", [
