@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.28.5";
+const WEB_RELEASE = "2026.11.28.6";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -985,6 +985,55 @@ function showQuoteReview(message) {
   showWizardMessage(message);
 }
 
+function confirmedRegistration(result, attempt) {
+  return result?.ok === true && result.id === attempt.id && validTracking(result);
+}
+
+async function lookupRegistration(attempt) {
+  const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
+  url.searchParams.set("id", attempt.id);
+  url.searchParams.set("depositToken", attempt.receiptToken);
+  try {
+    const result = await fetchJson(url, { cache: "no-store", credentials: "omit", redirect: "follow" }, 8000);
+    // A public lookup can find another customer's order if the short ID collided.
+    // These fields are only present when Apps Script accepts the original link token.
+    const privateAccess = result?.depositAccount || /^[1-9]\d{6,14}$/.test(result?.operatorWhatsapp ?? "");
+    return privateAccess && confirmedRegistration(result, attempt) ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function postRegistration(attempt, timeout) {
+  return fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(attempt),
+    credentials: "omit",
+    redirect: "follow"
+  }, timeout).catch(() => null);
+}
+
+function isDefinitiveRegistration(result, attempt) {
+  return confirmedRegistration(result, attempt) || ["ID_CONFLICT", "INVALID_REQUEST"].includes(result?.code) ||
+    (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote));
+}
+
+async function submitRegistration(attempt, verifyFirst) {
+  if (verifyFirst) {
+    const existing = await lookupRegistration(attempt);
+    if (existing) return existing;
+  }
+  const result = await postRegistration(attempt);
+  if (isDefinitiveRegistration(result, attempt)) return result;
+
+  showWizardMessage(`Estamos verificando si se guardó la solicitud ${attempt.id}…`);
+  const existing = await lookupRegistration(attempt);
+  if (existing) return existing;
+  // The API deduplicates this exact ID and request key, even after a timeout.
+  return verifyFirst ? result : postRegistration(attempt, 12000);
+}
+
 async function registerTransfer() {
   if (previewMode) {
     showPreview("cuenta-pago");
@@ -998,6 +1047,7 @@ async function registerTransfer() {
   setSubmitting(true);
   const started = performance.now();
   try {
+    let verifyFirst = Boolean(pendingAttempt);
     if (!pendingAttempt) {
       await updateQuote();
       if (!acceptedQuote || quote.day !== acceptedQuote.day || quote.rate !== acceptedQuote.rate) {
@@ -1012,16 +1062,9 @@ async function registerTransfer() {
       formSubmitted = true;
       trackEvent("form_submit", { form_id: "wizard" });
     }
-    // Conserva el código, la clave y los datos si la respuesta se pierde después del registro.
     for (let retry = 0; retry < 5; retry += 1) {
-      const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(pendingAttempt),
-        credentials: "omit",
-        redirect: "follow"
-      });
-      if (result?.ok && result.id === pendingAttempt.id && validTracking(result)) {
+      const result = await submitRegistration(pendingAttempt, verifyFirst);
+      if (confirmedRegistration(result, pendingAttempt)) {
         if (performance.now() - started >= 4000) reportDiagnostic("REGISTER_SLOW", "revision", performance.now() - started);
         const { receiptToken } = pendingAttempt;
         trackEvent("generate_lead");
@@ -1031,6 +1074,7 @@ async function registerTransfer() {
       }
       if (result?.code === "ID_CONFLICT") {
         Object.assign(pendingAttempt, buildAttempt(pendingAttempt.quoteDay));
+        verifyFirst = false;
         continue;
       }
       if (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote)) {
@@ -1058,7 +1102,9 @@ async function registerTransfer() {
     showWizardMessage("No encontramos un código libre. Vuelve a intentar el registro.");
   } catch {
     reportDiagnostic("REGISTER_ERROR", "revision", performance.now() - started);
-    showWizardMessage("No pudimos confirmar el registro. Vuelve a intentar para verificar la misma solicitud. Código REGISTER_ERROR.");
+    showWizardMessage(pendingAttempt
+      ? `Todavía no pudimos verificar la solicitud ${pendingAttempt.id}. Pulsa «Verificar registro» para comprobar el mismo código. Código REGISTER_ERROR.`
+      : "No pudimos preparar el registro. Revisa la conexión y vuelve a intentarlo. Código REGISTER_ERROR.");
   } finally {
     setSubmitting(false);
   }

@@ -4,7 +4,7 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web muestra **Versión web 2026.11.28.5** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web muestra **Versión web 2026.11.28.6** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
 
 ### Cuando haya cambios de API
 

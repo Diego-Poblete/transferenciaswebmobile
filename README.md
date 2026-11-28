@@ -81,6 +81,12 @@ Prueba con datos ficticios de remitente y una regla configurada por el operador,
 - Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
 - Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
 
+### Usar una referencia de Binance P2P
+
+1. Para `CLP → VES`, consulta el precio de compra de 1 USDT con CLP y el precio de venta de 1 USDT por VES. Para obtener una referencia de remesa en VES por CLP, divide el segundo precio por el primero. Contrasta ambos precios con anuncios que admitan el importe y los medios que efectivamente acepta la operación. [Consultas públicas de Binance P2P](https://www.binance.com/en-PH/skills/detail/binance/p2p)
+2. En **Configuracion**, edita la fila `TASA | CLP | VES | valor numérico | SI`. Si el par tiene una fila, actualiza su valor. Apps Script aplica esa tasa manual al par indicado. Revisa la calculadora antes de registrar y repite el cálculo para cualquier sentido inverso que quieras habilitar.
+3. Actualiza el valor cuando cambie tu tasa aprobada. Pon **Activa** en **NO** para volver al proveedor predeterminado. Esta configuración fija la cotización del par. Las reglas de cuentas basadas en `USD_EQUIV` siguen su propio cálculo de equivalencia.
+
 ## Revisa una pantalla directamente
 
 Abre la [vista de prueba](https://diego-poblete.github.io/transferenciaswebmobile/?preview=remitente), elige **Pantalla** y pulsa **Ver**. Puedes copiar la dirección del navegador para volver a la misma pantalla luego de publicar cambios. Los pasos del formulario muestran datos ficticios. Las consultas, las cotizaciones, los comprobantes y WhatsApp se simulan en el navegador, y Google Analytics permanece desactivado en esta vista.
