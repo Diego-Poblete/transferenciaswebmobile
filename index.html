@@ -4,15 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Cotiza, solicita y sigue tu transferencia con Transferencias Express.">
-  <meta name="theme-color" content="#0F172A">
+  <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
   <link rel="stylesheet" href="styles.css">
-  <script async src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <div class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl bg-slate-50">
+  <div class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
     <header class="app-header">
       <div class="header-row">
         <a class="brand min-h-[48px]" id="home-link" href="./" aria-label="Transferencias Express, inicio">
@@ -26,9 +25,9 @@
       <form id="lookup-form" class="lookup-form" hidden>
         <label for="lookup-id">Código de solicitud</label>
         <div class="lookup-row">
-          <input id="lookup-id" class="text-base min-h-[48px]" type="text" placeholder="TRF-20261127-4821"
+          <input id="lookup-id" class="glass-input text-base min-h-[48px]" type="text" placeholder="TRF-20261127-4821"
             maxlength="17" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-          <button type="submit" class="button button-primary min-h-[48px]">Buscar</button>
+          <button type="submit" class="button button-primary btn-amber-glow min-h-[48px]">Buscar</button>
         </div>
         <p id="lookup-error" class="lookup-error" role="alert" hidden></p>
       </form>
@@ -51,24 +50,24 @@
               <h1 id="sender-title" tabindex="-1">Datos del remitente</h1>
               <p>Usaremos tu WhatsApp para coordinar el pago y tu correo para confirmar el envío.</p>
             </header>
-            <div class="card rounded-2xl field-stack">
+            <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo
-                <input id="sender-name" class="text-base min-h-[48px]" type="text" autocomplete="section-remitente name" maxlength="120" required>
+                <input id="sender-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-remitente name" maxlength="120" required>
               </label>
               <label class="field">Documento de identidad
-                <input id="sender-document" class="text-base min-h-[48px]" type="text" maxlength="50" placeholder="RUT, DNI o pasaporte" required>
+                <input id="sender-document" class="glass-input text-base min-h-[48px]" type="text" maxlength="50" placeholder="RUT, DNI o pasaporte" required>
               </label>
               <label class="field">Correo electrónico
-                <input id="sender-email" class="text-base min-h-[48px]" type="email" autocomplete="section-remitente email" maxlength="254"
+                <input id="sender-email" class="glass-input text-base min-h-[48px]" type="email" autocomplete="section-remitente email" maxlength="254"
                   autocapitalize="none" spellcheck="false" placeholder="nombre@correo.com" required>
               </label>
               <div class="field">
                 <label for="sender-phone">Teléfono WhatsApp</label>
                 <div class="phone-row">
                   <div class="select-wrap">
-                    <select id="phone-country" class="text-base min-h-[48px]" aria-label="Prefijo del teléfono WhatsApp"></select>
+                    <select id="phone-country" class="glass-input text-base min-h-[48px]" aria-label="Prefijo del teléfono WhatsApp"></select>
                   </div>
-                  <input id="sender-phone" class="text-base min-h-[48px]" type="tel" inputmode="tel" autocomplete="section-remitente tel-national"
+                  <input id="sender-phone" class="glass-input text-base min-h-[48px]" type="tel" inputmode="tel" autocomplete="section-remitente tel-national"
                     placeholder="9 1234 5678" maxlength="24" required>
                 </div>
               </div>
@@ -80,14 +79,14 @@
               <h1 id="transfer-title" tabindex="-1">Tu transferencia</h1>
               <p>Elige los países y el monto que quieres enviar.</p>
             </header>
-            <div class="card rounded-2xl calculator">
+            <div class="card glass-surface rounded-2xl calculator">
               <div class="calculator-side">
                 <label for="amount">Tú envías</label>
                 <div class="calculator-row">
-                  <input id="amount" class="amount-input text-base min-h-[48px]" type="text" inputmode="decimal" autocomplete="off"
+                  <input id="amount" class="amount-input glass-input text-base min-h-[48px]" type="text" inputmode="decimal" autocomplete="off"
                     placeholder="0" maxlength="24" required>
                   <div class="select-wrap country-wrap">
-                    <select id="origin" class="text-base min-h-[48px]" aria-label="País y moneda de origen"></select>
+                    <select id="origin" class="glass-input text-base min-h-[48px]" aria-label="País y moneda de origen"></select>
                     <span class="currency-chip" id="origin-label" aria-hidden="true"></span>
                   </div>
                 </div>
@@ -97,26 +96,26 @@
                   <span id="rate-badge" class="rate-badge">Consultando tasa</span>
                   <span id="rate-value" class="rate-value">—</span>
                 </div>
-                <button id="swap" type="button" class="swap-button min-h-[48px]" aria-label="Invertir países" title="Invertir países">⇅</button>
+                <button id="swap" type="button" class="swap-button min-h-[48px]" aria-label="Invertir países" title="Invertir países"><span class="swap-icon" aria-hidden="true">⇅</span></button>
               </div>
               <div class="calculator-side receive-side">
                 <span id="receive-label">El destinatario recibe</span>
                 <div class="calculator-row">
                   <output id="receive-amount" class="receive-amount" for="amount origin destination" aria-labelledby="receive-label">—</output>
                   <div class="select-wrap country-wrap">
-                    <select id="destination" class="text-base min-h-[48px]" aria-label="País y moneda de destino"></select>
+                    <select id="destination" class="glass-input text-base min-h-[48px]" aria-label="País y moneda de destino"></select>
                     <span class="currency-chip" id="destination-label" aria-hidden="true"></span>
                   </div>
                 </div>
               </div>
             </div>
             <p class="rate-credit"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></p>
-            <div class="card rounded-2xl field-stack">
+            <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Banco o medio de pago de origen
-                <input id="origin-bank" class="text-base min-h-[48px]" type="text" maxlength="120" placeholder="Ej. BancoEstado" required>
+                <input id="origin-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" placeholder="Ej. BancoEstado" required>
               </label>
               <label class="field"><span>Referencia o motivo <span class="optional">· Opcional</span></span>
-                <input id="reference" class="text-base min-h-[48px]" type="text" maxlength="180">
+                <input id="reference" class="glass-input text-base min-h-[48px]" type="text" maxlength="180">
               </label>
             </div>
           </section>
@@ -126,15 +125,15 @@
               <h1 id="recipient-title" tabindex="-1">Datos del destinatario</h1>
               <p>Ingresa los datos de la cuenta donde se recibirá el dinero.</p>
             </header>
-            <div class="card rounded-2xl field-stack">
+            <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo o razón social del titular
-                <input id="recipient-name" class="text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
+                <input id="recipient-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
               </label>
               <label class="field">Documento de identidad del titular
-                <input id="recipient-document" class="text-base min-h-[48px]" type="text" maxlength="50" required>
+                <input id="recipient-document" class="glass-input text-base min-h-[48px]" type="text" maxlength="50" required>
               </label>
               <label class="field">Banco de destino
-                <input id="recipient-bank" class="text-base min-h-[48px]" type="text" maxlength="120" required>
+                <input id="recipient-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" required>
               </label>
               <fieldset class="account-fieldset">
                 <legend>Tipo de cuenta</legend>
@@ -146,11 +145,11 @@
                 </div>
               </fieldset>
               <label class="field"><span id="account-label">Número de cuenta</span>
-                <input id="recipient-account" class="text-base min-h-[48px]" type="text" inputmode="numeric" autocomplete="off"
+                <input id="recipient-account" class="glass-input text-base min-h-[48px]" type="text" inputmode="numeric" autocomplete="off"
                   autocapitalize="none" spellcheck="false" maxlength="120" required>
               </label>
               <label class="field"><span>Correo del destinatario <span class="optional">· Opcional</span></span>
-                <input id="recipient-email" class="text-base min-h-[48px]" type="email" autocomplete="section-destinatario email"
+                <input id="recipient-email" class="glass-input text-base min-h-[48px]" type="email" autocomplete="section-destinatario email"
                   maxlength="254" autocapitalize="none" spellcheck="false">
               </label>
             </div>
@@ -159,8 +158,8 @@
         </div>
         <div class="action-bar sticky bottom-0 pb-[env(safe-area-inset-bottom)]">
           <div class="action-row">
-            <button id="back" class="button button-secondary button-back min-h-[48px]" type="button" aria-label="Paso anterior" hidden>←</button>
-            <button id="next" class="button button-primary min-h-[48px]" type="submit">Continuar</button>
+            <button id="back" class="button button-secondary btn-glass-secondary button-back min-h-[48px]" type="button" aria-label="Paso anterior" hidden>←</button>
+            <button id="next" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Continuar</button>
           </div>
         </div>
       </form>
@@ -170,7 +169,7 @@
           <header class="section-heading">
             <h1 id="tracking-title" tabindex="-1">Sigue tu transferencia</h1>
           </header>
-          <div class="card rounded-2xl tracking-card">
+          <div class="card glass-surface rounded-2xl tracking-card">
             <p class="summary-label">ID Solicitud</p>
             <p class="tracking-id" id="tracking-id">—</p>
             <div class="summary-amounts" id="tracking-amounts" hidden>
@@ -178,8 +177,8 @@
               <div><p class="summary-label">Monto a recibir</p><p id="tracking-destination" class="summary-value"></p></div>
             </div>
             <div class="tracking-actions">
-              <button type="button" id="copy-link" class="button button-secondary min-h-[48px]">Copiar enlace</button>
-              <button type="button" id="refresh" class="button button-secondary min-h-[48px]">
+              <button type="button" id="copy-link" class="button button-secondary btn-glass-secondary min-h-[48px]">Copiar enlace</button>
+              <button type="button" id="refresh" class="button button-secondary btn-glass-secondary min-h-[48px]">
                 <span class="refresh-icon" aria-hidden="true">⟳</span> Actualizar estado
               </button>
             </div>
@@ -187,18 +186,18 @@
           </div>
 
           <div id="tracking-details" hidden>
-            <section id="payment-card" class="card rounded-2xl payment-card" aria-labelledby="payment-title" hidden>
+            <section id="payment-card" class="card glass-surface rounded-2xl payment-card" aria-labelledby="payment-title" hidden>
               <h2 id="payment-title">Confirmación de pago</h2>
               <p id="payment-description">Cuando hayas hecho el pago, envía el comprobante para que el operador verifique el abono.</p>
               <form id="receipt-form" class="receipt-form" hidden>
                 <label class="field" for="receipt-file">Comprobante de pago</label>
-                <input id="receipt-file" class="text-base min-h-[48px]" type="file"
+                <input id="receipt-file" class="glass-input text-base min-h-[48px]" type="file"
                   accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" aria-describedby="receipt-help" required>
                 <p id="receipt-help">JPG, PNG o PDF de hasta 3 MB.</p>
-                <button id="receipt-submit" class="button button-primary min-h-[48px]" type="submit">Subir comprobante</button>
+                <button id="receipt-submit" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Subir comprobante</button>
               </form>
               <p id="receipt-link-hint" hidden>Abre el enlace original de la solicitud para subir un archivo.</p>
-              <a id="receipt-whatsapp" class="button button-whatsapp min-h-[48px]" href="https://wa.me/56956546097"
+              <a id="receipt-whatsapp" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/56956546097"
                 target="_blank" rel="noopener noreferrer">Enviar comprobante por WhatsApp</a>
               <p id="receipt-message" class="tracking-message" role="status" hidden></p>
             </section>
@@ -206,7 +205,7 @@
               <span class="success-check" aria-hidden="true">✓</span>
               <p><strong>Transferencia completada</strong><span>El dinero ya fue enviado al destinatario.</span></p>
             </div>
-            <section class="card rounded-2xl timeline-card" aria-labelledby="timeline-title">
+            <section class="card glass-surface rounded-2xl timeline-card" aria-labelledby="timeline-title">
               <h2 id="timeline-title">Estado del envío</h2>
               <ol class="timeline">
                 <li class="timeline-step">
@@ -227,10 +226,10 @@
         </div>
         <div class="action-bar tracking-bar sticky bottom-0 pb-[env(safe-area-inset-bottom)]">
           <div class="action-row">
-            <a id="contact" class="button button-whatsapp min-h-[48px]" href="https://wa.me/56956546097" target="_blank" rel="noopener noreferrer" hidden>
+            <a id="contact" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/56956546097" target="_blank" rel="noopener noreferrer" hidden>
               Contactar al operador por WhatsApp
             </a>
-            <button type="button" id="new-request" class="button button-secondary min-h-[48px]">Nueva solicitud</button>
+            <button type="button" id="new-request" class="button button-secondary btn-glass-secondary min-h-[48px]">Nueva solicitud</button>
           </div>
         </div>
       </section>

@@ -44,6 +44,9 @@ const STAGES = [
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const RECEIPT_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 const RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
+const RECEIPT_MIME_TYPES = Object.freeze({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", pdf: "application/pdf" });
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const reducedTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const WALLET_TYPE = "Pago Móvil / PIX / Billetera";
 const $ = (id) => document.getElementById(id);
@@ -78,6 +81,57 @@ let trackingId = "";
 let trackingRequest = null;
 let trackingReceiptToken = "";
 let receiptRequest = null;
+let receiptFormat = 1;
+
+function installGlassMotion() {
+  const selector = ".card, .glass-surface, .glass-surface-elevated, .calculator-side, .rate-card, .app-header, .action-bar, .glass-modal, .glass-toast";
+  let surface = null;
+  let point = null;
+  let frame = 0;
+
+  function clearReflection() {
+    surface?.removeAttribute("data-reflecting");
+    surface = null;
+    point = null;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  }
+
+  function paint() {
+    frame = 0;
+    if (!surface || !point || !surface.isConnected) return;
+    const bounds = surface.getBoundingClientRect();
+    surface.style.setProperty("--glow-x", `${point.x - bounds.left}px`);
+    surface.style.setProperty("--glow-y", `${point.y - bounds.top}px`);
+    surface.setAttribute("data-reflecting", "");
+  }
+
+  function reflect(event) {
+    if (reducedMotion.matches || reducedTransparency.matches || !(event.target instanceof Element)) return;
+    const next = event.target.closest(selector);
+    if (next !== surface) {
+      clearReflection();
+      surface = next;
+    }
+    if (!surface) return;
+    point = { x: event.clientX, y: event.clientY };
+    if (!frame) frame = requestAnimationFrame(paint);
+  }
+
+  document.addEventListener("pointermove", reflect, { passive: true });
+  document.addEventListener("pointerdown", reflect, { passive: true });
+  document.addEventListener("pointerout", (event) => {
+    if (!surface || !(event.relatedTarget instanceof Element) || event.relatedTarget.closest(selector) !== surface) {
+      clearReflection();
+    }
+  }, { passive: true });
+  document.addEventListener("pointercancel", clearReflection, { passive: true });
+  document.addEventListener("pointerup", (event) => {
+    if (event.pointerType !== "mouse") clearReflection();
+  }, { passive: true });
+  reducedMotion.addEventListener?.("change", clearReflection);
+  reducedTransparency.addEventListener?.("change", clearReflection);
+}
 
 function today() {
   const parts = Object.fromEntries(dateParts.formatToParts(new Date()).map(({ type, value }) => [type, value]));
@@ -362,7 +416,10 @@ function updateAccountField() {
 function showStep(index, focus = true) {
   step = index;
   clearFieldErrors();
-  panels.forEach((panel, position) => { panel.hidden = position !== step; });
+  panels.forEach((panel, position) => {
+    panel.hidden = position !== step;
+    panel.classList.toggle("is-entering", position === step && focus && !reducedMotion.matches);
+  });
   stepMarkers.forEach((marker, position) => {
     marker.classList.toggle("is-complete", position < step);
     if (position === step) marker.setAttribute("aria-current", "step");
@@ -565,6 +622,7 @@ function renderTracking(result) {
 
 function renderPayment(result, completed) {
   const received = Boolean(result.comprobanteRecibido);
+  receiptFormat = result.comprobanteFormato === 2 ? 2 : 1;
   $("payment-card").hidden = completed !== 1;
   $("receipt-form").hidden = received || !result.comprobanteHabilitado || !trackingReceiptToken;
   $("receipt-link-hint").hidden = received || !result.comprobanteHabilitado || Boolean(trackingReceiptToken);
@@ -583,6 +641,7 @@ function showReceiptMessage(message = "", error = false) {
 function resetReceiptForm() {
   receiptRequest?.abort();
   receiptRequest = null;
+  receiptFormat = 1;
   $("receipt-form").reset();
   $("receipt-submit").disabled = false;
   $("receipt-file").disabled = false;
@@ -603,7 +662,9 @@ async function submitReceipt(event) {
   if (receiptRequest || !trackingReceiptToken || $("receipt-form").hidden) return;
   const input = $("receipt-file");
   const file = input.files[0];
-  if (!file || !/\.(jpe?g|png|pdf)$/i.test(file.name) || !file.size || file.size > RECEIPT_MAX_BYTES) {
+  const extension = /\.([a-z0-9]+)$/i.exec(file?.name || "")?.[1]?.toLowerCase();
+  const mimeType = Object.prototype.hasOwnProperty.call(RECEIPT_MIME_TYPES, extension) ? RECEIPT_MIME_TYPES[extension] : "";
+  if (!file || !mimeType || !file.size || file.size > RECEIPT_MAX_BYTES) {
     showReceiptMessage("Selecciona una imagen JPG, PNG o un PDF de hasta 3 MB.", true);
     return;
   }
@@ -618,12 +679,15 @@ async function submitReceipt(event) {
   showReceiptMessage("Subiendo comprobante…");
 
   try {
-    const fileBase64 = await fileAsBase64(file);
+    const base64Data = await fileAsBase64(file);
     if (receiptRequest !== controller) return;
+    const attachment = receiptFormat === 2
+      ? { fileName: file.name, mimeType, base64Data }
+      : { fileBase64: base64Data };
     const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "uploadReceipt", id, receiptToken, fileBase64 }),
+      body: JSON.stringify({ action: "uploadReceipt", id, receiptToken, ...attachment }),
       credentials: "omit",
       redirect: "follow"
     }, 30000, controller);
@@ -783,6 +847,11 @@ function openWizard(reset = false) {
 populateSelectors();
 updateAccountField();
 showStep(0, false);
+installGlassMotion();
+
+wizard.addEventListener("animationend", (event) => {
+  if (event.animationName === "panel-in") event.target.classList.remove("is-entering");
+});
 
 wizard.addEventListener("input", (event) => {
   if (event.target === amountInput && !event.isComposing) {
@@ -808,7 +877,12 @@ wizard.addEventListener("change", (event) => {
   if (event.target.name === "account-type") updateAccountField();
 });
 
+let swapAngle = 0;
 $("swap").addEventListener("click", () => {
+  if (!reducedMotion.matches) {
+    swapAngle += 180;
+    $("swap").querySelector(".swap-icon").style.transform = `rotate(${swapAngle}deg)`;
+  }
   const oldOrigin = originSelect.value;
   originSelect.value = destinationSelect.value;
   destinationSelect.value = oldOrigin;

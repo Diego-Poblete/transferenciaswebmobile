@@ -4,7 +4,7 @@ const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   OPERATORS_SHEET_NAME: "Operadores",
   RECEIPTS_SHEET_NAME: "Comprobantes",
-  RECEIPTS_FOLDER_NAME: "Transferencias Express · Comprobantes",
+  RECEIPTS_FOLDER_NAME: "Comprobantes Transferencias Express",
   RECEIPTS_FOLDER_PROPERTY: "TRANSFERENCIAS_RECEIPTS_FOLDER_ID",
   RECEIPT_MAX_BYTES: 3 * 1024 * 1024,
   SPREADSHEET_PROPERTY: "TRANSFERENCIAS_SPREADSHEET_ID",
@@ -26,10 +26,17 @@ const HEADERS = [
   "Destinatario Tipo Cuenta", "Destinatario N° Cuenta", "Destinatario Email"
 ];
 
-const STATUSES = ["1 - Solicitud recibida", "2 - Pago confirmado", "3 - Transferencia enviada"];
-const LEGACY_STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
+const STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
+const LEGACY_STATUSES = ["1 - Solicitud recibida", "2 - Pago confirmado", "3 - Transferencia enviada"];
 const OPERATOR_HEADERS = ["Correo electrónico", "WhatsApp"];
 const RECEIPT_HEADERS = ["ID Solicitud", "Fecha y Hora", "Comprobante"];
+const ORDER_RECEIPT_HEADER = "Comprobante Pago";
+const ORDER_RECEIPT_MIN_COLUMN = 26;
+const RECEIPT_FORMATS = Object.freeze([
+  { signature: "137,80,78,71,13,10,26,10", mime: "image/png", extension: "png", names: /\.png$/i },
+  { signature: "255,216,255,", mime: "image/jpeg", extension: "jpg", names: /\.jpe?g$/i },
+  { signature: "37,80,68,70,45,", mime: "application/pdf", extension: "pdf", names: /\.pdf$/i }
+]);
 const COLUMN = Object.freeze({ ID: 1, DATE: 2, STATUS: 3, CONFIRM_WHATSAPP: 4, FINAL_WHATSAPP: 5 });
 const COUNTRIES = Object.freeze({
   CL: { name: "Chile", currency: "CLP" },
@@ -55,8 +62,10 @@ function instalarTriggers() {
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
-    prepareReceiptsSheet_(spreadsheet);
+    const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
+    backfillReceiptLinks_(sheet, receiptsSheet, ensureOrderReceiptColumn_(sheet));
     const receiptsFolder = getReceiptsFolder_();
+    if (receiptsFolder.getName() !== CONFIG.RECEIPTS_FOLDER_NAME) receiptsFolder.setName(CONFIG.RECEIPTS_FOLDER_NAME);
     console.info("Carpeta de comprobantes en Drive: " + receiptsFolder.getUrl());
     PropertiesService.getScriptProperties().setProperty(CONFIG.SPREADSHEET_PROPERTY, spreadsheet.getId());
 
@@ -289,6 +298,40 @@ function getReceiptsFolder_() {
   return folder;
 }
 
+function ensureOrderReceiptColumn_(sheet) {
+  const last = sheet.getLastColumn();
+  if (last >= ORDER_RECEIPT_MIN_COLUMN) {
+    const extra = sheet.getRange(1, ORDER_RECEIPT_MIN_COLUMN, 1, last - ORDER_RECEIPT_MIN_COLUMN + 1).getValues()[0];
+    const index = extra.indexOf(ORDER_RECEIPT_HEADER);
+    if (index >= 0) return ORDER_RECEIPT_MIN_COLUMN + index;
+  }
+  // Reservar Y para Operador a cargo y conservar otras columnas agregadas a la planilla.
+  const column = Math.max(ORDER_RECEIPT_MIN_COLUMN, last + 1);
+  const capacity = sheet.getMaxColumns();
+  if (column > capacity) sheet.insertColumnsAfter(capacity, column - capacity);
+  sheet.getRange(1, column).setValue(ORDER_RECEIPT_HEADER).setFontWeight("bold");
+  return column;
+}
+
+function isDriveReceiptUrl_(url) {
+  return typeof url === "string" &&
+    /^https:\/\/drive\.google\.com\/(?:file\/d\/[\w-]+(?:\/view)?|open\?id=[\w-]+)(?:[?&#][^\s]*)?$/.test(url);
+}
+
+function backfillReceiptLinks_(orders, receipts, column) {
+  const orderCount = orders.getLastRow() - 1;
+  const receiptCount = receipts.getLastRow() - 1;
+  if (orderCount < 1 || receiptCount < 1) return;
+  const links = new Map(receipts.getRange(2, 1, receiptCount, 3).getValues()
+    .filter(([id, , url]) => ID_PATTERN.test(id) && isDriveReceiptUrl_(url))
+    .map(([id, , url]) => [id, url]));
+  const ids = orders.getRange(2, COLUMN.ID, orderCount, 1).getValues();
+  const existing = orders.getRange(2, column, orderCount, 1).getValues();
+  ids.forEach(([id], index) => {
+    if (!existing[index][0] && links.has(id)) orders.getRange(index + 2, column).setValue(links.get(id));
+  });
+}
+
 function receiptTokenHash_(token) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)
     .map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
@@ -313,16 +356,20 @@ function uploadReceipt_(payload) {
       const receiptsSheet = prepareReceiptsSheet_(sheet.getParent());
       const existing = findRow_(receiptsSheet, order.id);
       note.receiptUrl = existing ? receiptsSheet.getRange(existing, 3).getValue() :
-        storeReceipt_(receiptsSheet, order.id, payload.fileBase64);
+        storeReceipt_(receiptsSheet, order.id, payload);
+      if (!isDriveReceiptUrl_(note.receiptUrl)) throw new Error("Enlace de comprobante inválido.");
       saveNote_(sheet, index, note);
       SpreadsheetApp.flush();
     }
+    const receiptCell = sheet.getRange(index, ensureOrderReceiptColumn_(sheet));
+    if (receiptCell.getValue() !== note.receiptUrl) receiptCell.setValue(note.receiptUrl);
     sendPendingEmails_(sheet, index, order, note);
     return publicOrder_(order, note);
   });
 }
 
-function storeReceipt_(sheet, id, encoded) {
+function storeReceipt_(sheet, id, payload) {
+  const encoded = payload.base64Data ?? payload.fileBase64;
   const maxLength = Math.ceil(CONFIG.RECEIPT_MAX_BYTES / 3) * 4;
   if (typeof encoded !== "string" || encoded.length > maxLength || encoded.length % 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
@@ -333,13 +380,12 @@ function storeReceipt_(sheet, id, encoded) {
     invalid_("Adjunta una imagen JPG, PNG o un PDF de hasta 3 MB.");
   }
   const signature = bytes.slice(0, 8).map((byte) => byte & 255).join(",");
-  const formats = [
-    { signature: "137,80,78,71,13,10,26,10", mime: "image/png", extension: "png" },
-    { signature: "255,216,255,", mime: "image/jpeg", extension: "jpg" },
-    { signature: "37,80,68,70,45,", mime: "application/pdf", extension: "pdf" }
-  ];
-  const format = formats.find((item) => signature.startsWith(item.signature));
-  if (!format) invalid_("El archivo debe ser una imagen JPG, PNG o un PDF.");
+  const format = RECEIPT_FORMATS.find((item) => signature.startsWith(item.signature));
+  if (!format || (payload.base64Data !== undefined &&
+      (payload.mimeType !== format.mime || typeof payload.fileName !== "string" ||
+        payload.fileName.length > 255 || !format.names.test(payload.fileName)))) {
+    invalid_("Selecciona un JPG, PNG o PDF cuyo contenido coincida con el tipo de archivo.");
+  }
 
   const folder = getReceiptsFolder_();
   const name = id + "." + format.extension;
@@ -446,7 +492,9 @@ function publicOrder_(order, note = {}) {
     monedaDestino: order.destinationCurrency,
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
-    ...(note.receiptTokenHash ? { comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl) } : {})
+    ...(note.receiptTokenHash ? {
+      comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2
+    } : {})
   };
 }
 
