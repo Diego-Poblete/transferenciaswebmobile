@@ -11,7 +11,7 @@
   <script defer src="app.js"></script>
 </head>
 <body>
-  <div class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
+  <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
     <header class="app-header">
       <div class="header-row">
         <a class="brand min-h-[48px]" id="home-link" href="./" aria-label="Transferencias Express, inicio">
@@ -185,7 +185,27 @@
             <p id="tracking-message" class="tracking-message" role="status" hidden></p>
           </div>
 
+          <section id="deposit-card" class="card glass-surface rounded-2xl deposit-card" aria-labelledby="deposit-title" hidden>
+            <div class="deposit-header">
+              <h2 id="deposit-title">Datos para realizar tu pago</h2>
+              <span id="deposit-rule-badge" class="badge-amber"></span>
+              <p id="deposit-description">Transfiere el monto exacto a la siguiente cuenta y luego sube tu comprobante abajo.</p>
+            </div>
+            <div class="deposit-amount glass-surface-elevated">
+              <div>
+                <p class="summary-label">Monto exacto</p>
+                <p id="deposit-exact-amount"></p>
+              </div>
+              <button id="copy-deposit-amount" class="button btn-glass-secondary" type="button">Copiar monto</button>
+            </div>
+            <dl id="deposit-fields-list" class="deposit-fields"></dl>
+            <p id="deposit-instructions" class="deposit-instructions" hidden></p>
+            <button id="copy-all-deposit" class="button btn-glass-secondary" type="button">Copiar todos los datos bancarios</button>
+            <p id="deposit-feedback" class="glass-toast deposit-feedback" role="status"></p>
+          </section>
+
           <div id="tracking-details" hidden>
+            <p id="deposit-pending" class="glass-toast deposit-pending" role="status" hidden></p>
             <section id="payment-card" class="card glass-surface rounded-2xl payment-card" aria-labelledby="payment-title" hidden>
               <h2 id="payment-title">Confirmación de pago</h2>
               <p id="payment-description">Cuando hayas hecho el pago, envía el comprobante para que el operador verifique el abono.</p>

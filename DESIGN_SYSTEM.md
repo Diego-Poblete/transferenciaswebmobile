@@ -55,6 +55,8 @@ Añade los valores de color nuevos a `:root` y referencia los tokens desde los c
 
 Conserva los IDs, los roles, los estados ARIA y las clases funcionales cuando modifiques una pantalla existente. Delega el foco a los elementos nativos.
 
+En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el alias en `.badge-amber`, el monto en una `.glass-surface-elevated` y una lista semántica `<dl>`. Usa `.button.btn-glass-secondary` para copiar y `.glass-toast` con `role="status"` para confirmar la acción durante dos segundos.
+
 ## Contraste y acceso
 
 - Verifica 4,5:1 para texto normal y 3:1 para texto grande, indicadores de foco y límites necesarios de controles. Mide sobre el punto más exigente del degradado o la superficie compuesta. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)

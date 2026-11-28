@@ -13,7 +13,7 @@ El estándar visual está documentado en [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
 1. Abre **Base de Datos Transferencias** con la cuenta de Google que operará el sistema. Usa `dapm18@gmail.com` si quieres que los correos también salgan desde esa cuenta.
 2. En el spreadsheet, abre **Extensiones → Apps Script**. Pega el contenido de [Code.gs](Code.gs) en el archivo de código y guarda el proyecto.
-3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail, Drive y la consulta de tasas. Esta función usa el ID del spreadsheet vinculado, prepara **Solicitudes** con los 24 encabezados A–X, crea las pestañas **Operadores** y **Comprobantes** si hacen falta y activa el disparador instalable de edición. Si **Solicitudes** ya tiene datos, sus encabezados deben coincidir con `HEADERS` en el código.
+3. En el selector de funciones, elige **instalarTriggers** y pulsa **Ejecutar**. Concede los permisos solicitados para Sheets, Gmail, Drive y la consulta de tasas. La función usa el ID del spreadsheet vinculado, conserva el esquema A–X de **Solicitudes**, prepara las columnas Y y Z, crea **Cuentas_Pago**, **Operadores** y **Comprobantes** si hacen falta y activa el disparador instalable de edición. Si **Solicitudes** ya tiene datos, sus encabezados A–X deben coincidir con `HEADERS` en el código.
 4. En **Activadores**, verifica que **onEditInstallable** aparezca con origen **Hoja de cálculo** y evento **Al editar**. Ejecuta la instalación desde la cuenta operadora. Los correos del activador salen desde la cuenta que lo creó. [Guía de activadores instalables](https://developers.google.com/apps-script/guides/triggers/installable)
 
 ## 2. Despliega la API
@@ -53,12 +53,23 @@ Cada operador recibe su propio correo al registrarse la solicitud y otro al comp
 
 ## Revisa y confirma un pago
 
-1. Para activar la carga de archivos en una instalación existente, actualiza **Code.gs**, ejecuta **instalarTriggers** y concede acceso a Drive. Copia el enlace que aparece en el registro de ejecución como **Carpeta de comprobantes en Drive**. Luego publica una **Versión nueva** de la implementación web existente. El instalador normaliza los estados en la columna C y añade **Comprobante Pago** en Z o en la siguiente columna libre. Cuando hay comprobantes previos en **Comprobantes**, completa los enlaces pendientes en **Solicitudes**.
+1. Para activar la carga de archivos en una instalación existente, actualiza **Code.gs**, ejecuta **instalarTriggers** y concede acceso a Drive. Copia el enlace que aparece en el registro de ejecución como **Carpeta de comprobantes en Drive**. Luego publica una **Versión nueva** de la implementación web existente. El instalador normaliza los estados en la columna C y coloca **Comprobante Pago** en Z. Cuando hay comprobantes previos en **Comprobantes**, completa los enlaces pendientes en **Solicitudes**.
 2. En Drive, mantén el acceso general de **Comprobantes Transferencias Express** en **Restringido**. Comparte la carpeta como **Lector** con cada operador que revise archivos. Los enlaces de **Solicitudes**, de **Comprobantes** y de los avisos llevan a los archivos de esa carpeta. El instalador actualiza el nombre de la carpeta vinculada y conserva su ID. [Compartir archivos de Drive](https://support.google.com/drive/answer/2494822)
 3. Tras pagar, el remitente puede subir un JPG, PNG o PDF de hasta **3 MB** desde el enlace original de una solicitud nueva. La web admite un archivo por solicitud. Para corregirlo o enviar un comprobante de una solicitud anterior, usa **Enviar comprobante por WhatsApp** y adjunta el archivo en el chat.
 4. El archivo subido deja el pago **en revisión** y genera un aviso para los operadores. El operador comprueba el abono, ya sea desde **Comprobantes** o WhatsApp, y selecciona **2 - Pago OK** en **Solicitudes**. Después de hacer el envío a destino, selecciona **3 - Transferencia OK**.
 
 Los enlaces originales de solicitudes nuevas incluyen una clave para subir el comprobante. El enlace público que solo contiene el ID permite consultar el estado. Comparte el enlace original únicamente con quien deba adjuntar el archivo.
+
+## Configura las cuentas de pago
+
+1. Abre **Base de Datos Transferencias → Extensiones → Apps Script**. Reemplaza el contenido de `Code.gs` y guarda. Elige **instalarTriggers** en el selector de funciones y pulsa **Ejecutar**. Autoriza Drive si se solicita.
+2. Comprueba que aparezca **Cuentas_Pago** con tres ejemplos. Sustituye los datos de muestra por cuentas verificadas y usa **Activa = SI** en las reglas que quieras ofrecer. Los números de ejemplo y su documento de muestra se excluyen de la asignación. Usa **NO** para desactivar cualquier regla.
+3. Define la prioridad y la moneda admitida. Los números pequeños tienen preferencia y los empates se resuelven de arriba abajo. **MONEDA_ORIGEN** compara el importe de origen. **USD_EQUIV** compara su equivalente a dos decimales calculado en el servidor, sin spread. Ambos extremos se incluyen. Un mínimo vacío equivale a cero y un máximo vacío queda abierto.
+4. En **Solicitudes**, el instalador sitúa **Cuenta Pago Asignada** en Y y **Comprobante Pago** en Z. En la estructura habitual, **Operador a cargo** pasa a AA con sus datos y validaciones. Las cuentas se guardan al registrar la solicitud. Cambiar reglas afecta a las solicitudes nuevas. Las anteriores pueden coordinar su pago por WhatsApp.
+5. Para conservar la URL activa, edita **Implementar → Administrar implementaciones → Editar → Versión nueva → Implementar**. Si necesitas otra URL, usa **Implementar → Nueva implementación → Aplicación web** y configura **Ejecutar como Yo** y **Acceso Cualquier persona**. Copia el enlace `/exec` a `CONFIG.GOOGLE_SCRIPT_URL` en `app.js`. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
+6. Sube `index.html`, `styles.css` y `app.js` a la raíz de `main` para GitHub Pages. Guarda el código de Apps Script y las guías junto con el frontend en el repositorio.
+
+Prueba con datos ficticios de remitente y una regla configurada por el operador, sin realizar un pago. Abre el enlace original para comprobar la tarjeta y copiar sus datos. El enlace conserva la clave de la solicitud en el fragmento. El ID por sí solo permite consultar el estado. Después de confirmar el pago, la tarjeta bancaria y la de comprobante se ocultan al actualizar el seguimiento.
 
 ## Tasas y operación
 

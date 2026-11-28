@@ -82,6 +82,8 @@ let trackingRequest = null;
 let trackingReceiptToken = "";
 let receiptRequest = null;
 let receiptFormat = 1;
+let depositCopy = null;
+let depositFeedbackTimer = 0;
 
 function installGlassMotion() {
   const selector = ".card, .glass-surface, .glass-surface-elevated, .calculator-side, .rate-card, .app-header, .action-bar, .glass-modal, .glass-toast";
@@ -456,7 +458,7 @@ function buildAttempt(day) {
   };
 }
 
-function buildPayload(attempt) {
+function buildPayload(attempt, usdRate) {
   const value = (id) => $(id).value.trim();
   const amount = readAmount();
   return {
@@ -468,6 +470,7 @@ function buildPayload(attempt) {
     originCountry: originSelect.value,
     destinationCountry: destinationSelect.value,
     originAmount: amount,
+    montoUsdEquiv: roundCurrency(amount * usdRate, "USD"),
     rate: quote.rate,
     quoteDay: quote.day,
     originBank: value("origin-bank"),
@@ -514,7 +517,8 @@ async function registerTransfer() {
         showQuoteReview("La tasa cambió. Revisa el monto actualizado antes de continuar.");
         return;
       }
-      pendingAttempt = buildPayload(buildAttempt(quote.day));
+      const usdRate = quote.origin === "USD" ? 1 : (await getRates(quote.origin, quote.day)).rates.USD;
+      pendingAttempt = buildPayload(buildAttempt(quote.day), usdRate);
     }
 
     // Conserva el código, la clave y los datos si la respuesta se pierde después del registro.
@@ -616,8 +620,97 @@ function renderTracking(result) {
       : STAGES[index][state];
   });
   renderPayment(result, completed);
+  renderDeposit(result, completed);
   $("copy-link").disabled = false;
   $("contact").hidden = false;
+}
+
+function resetDeposit() {
+  depositCopy = null;
+  clearTimeout(depositFeedbackTimer);
+  $("deposit-card").hidden = true;
+  $("deposit-pending").hidden = true;
+  $("deposit-pending").textContent = "";
+  $("deposit-feedback").textContent = "";
+  $("deposit-rule-badge").textContent = "";
+  $("deposit-exact-amount").textContent = "";
+  $("deposit-instructions").textContent = "";
+  $("deposit-fields-list").replaceChildren();
+}
+
+function renderDeposit(result, completed) {
+  resetDeposit();
+  if (completed !== 1 || !Object.prototype.hasOwnProperty.call(result, "depositAccount")) return;
+  const account = result.depositAccount;
+  if (!account?.accountNumber || !account.bank || !account.holder || !trackingReceiptToken) {
+    if (result.comprobanteRecibido) return;
+    $("deposit-pending").textContent = result.depositAccess === "original-link"
+      ? "Abre el enlace original de la solicitud para ver la cuenta de pago."
+      : "El operador te indicará por WhatsApp dónde realizar el pago.";
+    $("deposit-pending").hidden = false;
+    return;
+  }
+
+  const exactAmount = formatMoney(result.montoOrigen, result.monedaOrigen);
+  const fields = [
+    ["Banco / Plataforma", account.bank, false],
+    ["Tipo de cuenta", account.accountType, false],
+    ["Número de cuenta / Email / Llave", account.accountNumber, true],
+    ["Titular", account.holder, true],
+    ["RUT / Documento del titular", account.document, true],
+    ["Correo para comprobante", account.email, true]
+  ].filter(([, value]) => typeof value === "string" && value.trim());
+
+  $("deposit-rule-badge").textContent = account.alias || account.id || "Cuenta asignada";
+  $("deposit-exact-amount").textContent = exactAmount;
+  $("deposit-description").textContent = result.comprobanteRecibido
+    ? "Tu comprobante está en revisión. Conserva estos datos para tu registro."
+    : "Transfiere el monto exacto a la siguiente cuenta y luego sube tu comprobante abajo.";
+  $("deposit-instructions").textContent = account.instructions || "";
+  $("deposit-instructions").hidden = !account.instructions;
+  for (const [label, value, copyable] of fields) {
+    const row = document.createElement("div");
+    row.className = "deposit-field";
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    const text = document.createElement("span");
+    text.textContent = value;
+    detail.append(text);
+    if (copyable) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button btn-glass-secondary deposit-copy";
+      button.textContent = "Copiar";
+      button.dataset.copyValue = value;
+      button.setAttribute("aria-label", "Copiar " + label.toLowerCase());
+      detail.append(button);
+    }
+    row.append(term, detail);
+    $("deposit-fields-list").append(row);
+  }
+  const lines = [
+    "Transferencias Express",
+    `Solicitud: ${result.id}`,
+    `Cuenta: ${$("deposit-rule-badge").textContent}`,
+    `Monto exacto: ${exactAmount}`,
+    ...fields.map(([label, value]) => `${label}: ${value}`)
+  ];
+  if (account.instructions) lines.push(`Instrucciones: ${account.instructions}`);
+  depositCopy = { amount: String(result.montoOrigen), all: lines.join("\n") };
+  $("deposit-card").hidden = false;
+}
+
+async function copyDeposit(text, button) {
+  const activeCopy = depositCopy;
+  if (!activeCopy || !text) return;
+  const copied = await copyText(text, button);
+  if (depositCopy !== activeCopy) return;
+  const feedback = $("deposit-feedback");
+  feedback.textContent = copied ? "¡Datos copiados!" : "No pudimos copiar. Selecciona el dato y cópialo manualmente.";
+  feedback.dataset.error = String(!copied);
+  clearTimeout(depositFeedbackTimer);
+  if (copied) depositFeedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 2000);
 }
 
 function renderPayment(result, completed) {
@@ -717,6 +810,7 @@ function openTracking(id, record = null, receiptToken = "") {
   trackingRequest?.abort();
   trackingRequest = null;
   resetReceiptForm();
+  resetDeposit();
   trackingId = id;
   trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
   wizard.hidden = true;
@@ -763,6 +857,7 @@ async function refreshTracking(manual = false) {
   try {
     const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
     url.searchParams.set("id", id);
+    if (trackingReceiptToken) url.searchParams.set("depositToken", trackingReceiptToken);
     const result = await fetchJson(url, { cache: "no-store", credentials: "omit", redirect: "follow" }, 20000, controller);
     if (trackingRequest !== controller) return;
     if (result?.ok && result.id === id && validTracking(result)) {
@@ -784,20 +879,19 @@ async function refreshTracking(manual = false) {
   }
 }
 
-async function copyTrackingLink() {
-  const link = window.location.href;
-  const id = trackingId;
+async function copyText(value, focusTarget) {
   try {
     if (!navigator.clipboard?.writeText) throw new Error("Portapapeles no disponible");
-    await navigator.clipboard.writeText(link);
+    await navigator.clipboard.writeText(value);
+    return true;
   } catch {
     const copyField = document.createElement("textarea");
-    copyField.value = link;
+    copyField.value = value;
     copyField.readOnly = true;
     copyField.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px";
     document.body.append(copyField);
     copyField.select();
-    copyField.setSelectionRange(0, link.length);
+    copyField.setSelectionRange(0, value.length);
     let copied = false;
     try {
       copied = document.execCommand("copy");
@@ -805,14 +899,18 @@ async function copyTrackingLink() {
       // El navegador puede bloquear el acceso al portapapeles.
     } finally {
       copyField.remove();
-      $("copy-link").focus();
+      focusTarget?.focus({ preventScroll: true });
     }
-    if (!copied) {
-      if (trackingId === id) showTrackingMessage("Copia el enlace desde la barra de direcciones.", true);
-      return;
-    }
+    return copied;
   }
-  if (trackingId === id) showTrackingMessage("Enlace copiado.");
+}
+
+async function copyTrackingLink() {
+  const id = trackingId;
+  const copied = await copyText(window.location.href, $("copy-link"));
+  if (trackingId === id) {
+    showTrackingMessage(copied ? "Enlace copiado." : "Copia el enlace desde la barra de direcciones.", !copied);
+  }
 }
 
 function resetWizard() {
@@ -832,6 +930,7 @@ function openWizard(reset = false) {
   trackingRequest?.abort();
   trackingRequest = null;
   resetReceiptForm();
+  resetDeposit();
   trackingId = "";
   trackingReceiptToken = "";
   updateLocation();
@@ -925,6 +1024,12 @@ $("home-link").addEventListener("click", (event) => {
 $("refresh").addEventListener("click", () => void refreshTracking(true));
 $("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
+$("copy-deposit-amount").addEventListener("click", (event) => void copyDeposit(depositCopy?.amount, event.currentTarget));
+$("copy-all-deposit").addEventListener("click", (event) => void copyDeposit(depositCopy?.all, event.currentTarget));
+$("deposit-fields-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-copy-value]");
+  if (button) void copyDeposit(button.dataset.copyValue, button);
+});
 $("new-request").addEventListener("click", () => openWizard(true));
 window.addEventListener("focus", refreshVisibleQuote);
 document.addEventListener("visibilitychange", () => {

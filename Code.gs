@@ -2,6 +2,7 @@
 
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
+  PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
   OPERATORS_SHEET_NAME: "Operadores",
   RECEIPTS_SHEET_NAME: "Comprobantes",
   RECEIPTS_FOLDER_NAME: "Comprobantes Transferencias Express",
@@ -30,8 +31,27 @@ const STATUSES = ["1 - Solicitud OK", "2 - Pago OK", "3 - Transferencia OK"];
 const LEGACY_STATUSES = ["1 - Solicitud recibida", "2 - Pago confirmado", "3 - Transferencia enviada"];
 const OPERATOR_HEADERS = ["Correo electrónico", "WhatsApp"];
 const RECEIPT_HEADERS = ["ID Solicitud", "Fecha y Hora", "Comprobante"];
+const PAYMENT_ACCOUNT_HEADER = "Cuenta Pago Asignada";
 const ORDER_RECEIPT_HEADER = "Comprobante Pago";
-const ORDER_RECEIPT_MIN_COLUMN = 26;
+const PAYMENT_ACCOUNT_COLUMN = 25;
+const ORDER_RECEIPT_COLUMN = 26;
+const PAYMENT_ACCOUNT_HEADERS = [
+  "ID Regla", "Activa", "Prioridad", "Moneda Origen", "Evaluar Monto En", "Monto Mínimo", "Monto Máximo",
+  "Alias Cuenta", "Banco o Plataforma", "Tipo de Cuenta", "Número de Cuenta / Dato", "Titular",
+  "RUT / Documento Titular", "Correo Comprobante", "Instrucciones Extra"
+];
+const PAYMENT_ACCOUNT_EXAMPLES = [
+  ["CTA-01", "SI", 1, "TODAS", "USD_EQUIV", 0, 99.99, "Cuenta 01 (Bajo $100 USD)", "BancoEstado",
+    "Cuenta Vista / RUT", "12345678", "Diego Poblete", "12.345.678-9", "dapm18@gmail.com",
+    "Válida para envíos equivalentes a menos de $100 USD."],
+  ["CTA-02", "SI", 2, "TODAS", "USD_EQUIV", 100, "", "Cuenta 02 ($100 USD o más)", "Banco Santander",
+    "Cuenta Corriente", "0-000-9876543-2", "Diego Poblete", "12.345.678-9", "dapm18@gmail.com",
+    "Válida para envíos equivalentes a $100 USD o más."],
+  ["CTA-03", "SI", 99, "TODAS", "USD_EQUIV", 0, "", "Cuenta Respaldo General", "Banco de Chile",
+    "Cuenta Corriente", "00-111-22233-44", "Diego Poblete", "12.345.678-9", "dapm18@gmail.com",
+    "Cuenta general de respaldo."]
+];
+const SAMPLE_PAYMENT_NUMBERS = new Set(PAYMENT_ACCOUNT_EXAMPLES.map((row) => row[10].replace(/\D/g, "")));
 const RECEIPT_FORMATS = Object.freeze([
   { signature: "137,80,78,71,13,10,26,10", mime: "image/png", extension: "png", names: /\.png$/i },
   { signature: "255,216,255,", mime: "image/jpeg", extension: "jpg", names: /\.jpe?g$/i },
@@ -60,10 +80,12 @@ function instalarTriggers() {
   withLock_(() => {
     const sheet = prepareSheet_(spreadsheet);
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
+    ensureOrderPaymentColumns_(sheet);
+    preparePaymentAccountsSheet_(spreadsheet);
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
-    backfillReceiptLinks_(sheet, receiptsSheet, ensureOrderReceiptColumn_(sheet));
+    backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
     const receiptsFolder = getReceiptsFolder_();
     if (receiptsFolder.getName() !== CONFIG.RECEIPTS_FOLDER_NAME) receiptsFolder.setName(CONFIG.RECEIPTS_FOLDER_NAME);
     console.info("Carpeta de comprobantes en Drive: " + receiptsFolder.getUrl());
@@ -108,6 +130,9 @@ function doPost(event) {
     if (!(order.destinationAmount > 0 && order.destinationAmount <= CONFIG.MAX_AMOUNT)) {
       invalid_("El monto a recibir está fuera del rango permitido.");
     }
+    // El equivalente enviado por el navegador es orientativo. La asignación usa la tasa verificable del servidor.
+    const usdRate = quote.usdRate ?? getQuote_(order.originCurrency, "USD").usdRate;
+    const usdEquivalent = roundCurrency_(order.originAmount * usdRate, "USD");
 
     return json_(withLock_(() => {
       const existing = replay_(sheet, payload);
@@ -118,10 +143,17 @@ function doPost(event) {
       order.date = new Date();
       order.status = STATUSES[0];
       const note = { requestKey: payload.requestKey };
-      if (payload.receiptToken) note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
+      if (payload.receiptToken) {
+        note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
+        try {
+          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.originAmount, usdEquivalent, sheet.getParent());
+        } catch (error) {
+          console.error("No fue posible evaluar Cuentas_Pago: " + error.message);
+        }
+      }
       writeOrder_(sheet, index, order, note);
       sendPendingEmails_(sheet, index, order, note);
-      return publicOrder_(order, note);
+      return publicOrder_(order, note, Boolean(note.receiptTokenHash));
     }));
   } catch (error) {
     return json_(apiError_(error));
@@ -135,9 +167,9 @@ function doGet(event) {
   try {
     const sheet = getSheet_();
     const index = findRow_(sheet, id);
-    return json_(index
-      ? publicOrder_(readOrder_(sheet, index), readNote_(sheet, index))
-      : failure_("NOT_FOUND", "La solicitud no existe."));
+    if (!index) return json_(failure_("NOT_FOUND", "La solicitud no existe."));
+    const note = readNote_(sheet, index);
+    return json_(publicOrder_(readOrder_(sheet, index), note, hasReceiptAccess_(note, event?.parameter?.depositToken)));
   } catch (error) {
     return json_(apiError_(error));
   }
@@ -298,19 +330,93 @@ function getReceiptsFolder_() {
   return folder;
 }
 
-function ensureOrderReceiptColumn_(sheet) {
+function ensureOrderColumn_(sheet, header, target) {
   const last = sheet.getLastColumn();
-  if (last >= ORDER_RECEIPT_MIN_COLUMN) {
-    const extra = sheet.getRange(1, ORDER_RECEIPT_MIN_COLUMN, 1, last - ORDER_RECEIPT_MIN_COLUMN + 1).getValues()[0];
-    const index = extra.indexOf(ORDER_RECEIPT_HEADER);
-    if (index >= 0) return ORDER_RECEIPT_MIN_COLUMN + index;
-  }
-  // Reservar Y para Operador a cargo y conservar otras columnas agregadas a la planilla.
-  const column = Math.max(ORDER_RECEIPT_MIN_COLUMN, last + 1);
+  const start = PAYMENT_ACCOUNT_COLUMN;
+  const extra = last < start ? [] : sheet.getRange(1, start, 1, last - start + 1).getValues()[0];
+  const found = extra.indexOf(header);
+  const current = found < 0 ? 0 : start + found;
+  if (current === target) return;
+  const destination = current && current < target ? target + 1 : target;
   const capacity = sheet.getMaxColumns();
-  if (column > capacity) sheet.insertColumnsAfter(capacity, column - capacity);
-  sheet.getRange(1, column).setValue(ORDER_RECEIPT_HEADER).setFontWeight("bold");
-  return column;
+  if (destination > capacity) sheet.insertColumnsAfter(capacity, destination - capacity);
+  if (current) {
+    // El índice de destino se mide antes de quitar la columna de origen.
+    sheet.moveColumns(sheet.getRange(1, current), destination);
+  } else {
+    if (last >= target) sheet.insertColumnsBefore(target, 1);
+    sheet.getRange(1, target).setValue(header).setFontWeight("bold");
+  }
+}
+
+function ensureOrderPaymentColumns_(sheet) {
+  ensureOrderColumn_(sheet, PAYMENT_ACCOUNT_HEADER, PAYMENT_ACCOUNT_COLUMN);
+  ensureOrderColumn_(sheet, ORDER_RECEIPT_HEADER, ORDER_RECEIPT_COLUMN);
+}
+
+function preparePaymentAccountsSheet_(spreadsheet) {
+  const name = CONFIG.PAYMENT_ACCOUNTS_SHEET_NAME;
+  const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  const width = PAYMENT_ACCOUNT_HEADERS.length;
+  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  const header = sheet.getRange(1, 1, 1, width);
+  if (sheet.getLastRow() > 0) {
+    if (!header.getValues()[0].every((label, i) => label === PAYMENT_ACCOUNT_HEADERS[i])) {
+      throw new Error("Revisa los encabezados de Cuentas_Pago antes de usar las reglas.");
+    }
+    return sheet;
+  }
+
+  if (sheet.getMaxRows() < 4) sheet.insertRowsAfter(sheet.getMaxRows(), 4 - sheet.getMaxRows());
+  const rows = sheet.getMaxRows() - 1;
+  header.setValues([PAYMENT_ACCOUNT_HEADERS]).setFontWeight("bold")
+    .setBackground("#0f131d").setFontColor("#f8fafc").setWrap(true);
+  sheet.setFrozenRows(1);
+  sheet.setColumnWidths(8, 8, 188);
+  sheet.getRange(2, 11, rows, 4).setNumberFormat("@");
+  const dropdowns = [
+    [2, ["SI", "NO"]],
+    [4, [...Object.keys(CONFIG.FALLBACK_RATES_USD), "TODAS"]],
+    [5, ["USD_EQUIV", "MONEDA_ORIGEN"]]
+  ];
+  for (const [column, options] of dropdowns) {
+    const validation = SpreadsheetApp.newDataValidation().requireValueInList(options, true).setAllowInvalid(false).build();
+    sheet.getRange(2, column, rows, 1).setDataValidation(validation);
+  }
+  sheet.getRange(2, 1, PAYMENT_ACCOUNT_EXAMPLES.length, width).setValues(PAYMENT_ACCOUNT_EXAMPLES);
+  sheet.getRange(2, 11, PAYMENT_ACCOUNT_EXAMPLES.length, 1)
+    .setNote("Dato de muestra. Sustituye el número y el documento de ejemplo por datos bancarios verificados.");
+  return sheet;
+}
+
+function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent()) {
+  const sheet = preparePaymentAccountsSheet_(spreadsheet);
+  const rowCount = sheet.getLastRow() - 1;
+  if (rowCount < 1) return null;
+
+  const rules = sheet.getRange(2, 1, rowCount, PAYMENT_ACCOUNT_HEADERS.length);
+  const raw = rules.getValues();
+  const display = rules.getDisplayValues();
+  const candidates = [];
+  raw.forEach((row, index) => {
+    const [id, active, , currency, mode, , , alias, bank, accountType, accountNumber, holder, document, email, instructions] =
+      display[index].map((value) => value.trim());
+    if (active !== "SI" || (currency !== "TODAS" && currency !== monedaOrigen)) return;
+    const priority = Number(row[2]);
+    const min = row[5] === "" ? 0 : Number(row[5]);
+    const max = row[6] === "" ? Infinity : Number(row[6]);
+    const amount = mode === "USD_EQUIV" ? montoUsdEquiv : mode === "MONEDA_ORIGEN" ? montoOrigenNum : NaN;
+    if (!Number.isInteger(priority) || priority < 1 || !Number.isFinite(min) || min < 0 ||
+        (row[6] !== "" && !Number.isFinite(max)) || max < min ||
+        !Number.isFinite(amount) || !(amount >= min && amount <= max)) return;
+
+    if (!id || !alias || !bank || !accountNumber || !holder ||
+        (/^[\d\s.-]+$/.test(accountNumber) && SAMPLE_PAYMENT_NUMBERS.has(accountNumber.replace(/\D/g, ""))) ||
+        document.replace(/[^\dk]/gi, "") === "123456789") return;
+    candidates.push({ priority, index, account: { id, alias, bank, accountType, accountNumber, holder, document, email, instructions } });
+  });
+  candidates.sort((a, b) => a.priority - b.priority || a.index - b.index);
+  return candidates[0]?.account ?? null;
 }
 
 function isDriveReceiptUrl_(url) {
@@ -337,6 +443,11 @@ function receiptTokenHash_(token) {
     .map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
 }
 
+function hasReceiptAccess_(note, token) {
+  return typeof token === "string" && KEY_PATTERN.test(token) &&
+    Boolean(note.receiptTokenHash) && note.receiptTokenHash === receiptTokenHash_(token);
+}
+
 function uploadReceipt_(payload) {
   if (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)) {
     return failure_("INVALID_RECEIPT_LINK", "Usa el enlace original de la solicitud para subir el comprobante.");
@@ -345,7 +456,7 @@ function uploadReceipt_(payload) {
   return withLock_(() => {
     const index = findRow_(sheet, payload.id);
     const note = index ? readNote_(sheet, index) : {};
-    if (!note.receiptTokenHash || note.receiptTokenHash !== receiptTokenHash_(payload.receiptToken)) {
+    if (!hasReceiptAccess_(note, payload.receiptToken)) {
       return failure_("INVALID_RECEIPT_LINK", "Usa el enlace original de la solicitud para subir el comprobante.");
     }
     const order = readOrder_(sheet, index);
@@ -361,10 +472,11 @@ function uploadReceipt_(payload) {
       saveNote_(sheet, index, note);
       SpreadsheetApp.flush();
     }
-    const receiptCell = sheet.getRange(index, ensureOrderReceiptColumn_(sheet));
+    ensureOrderPaymentColumns_(sheet);
+    const receiptCell = sheet.getRange(index, ORDER_RECEIPT_COLUMN);
     if (receiptCell.getValue() !== note.receiptUrl) receiptCell.setValue(note.receiptUrl);
     sendPendingEmails_(sheet, index, order, note);
-    return publicOrder_(order, note);
+    return publicOrder_(order, note, true);
   });
 }
 
@@ -423,7 +535,7 @@ function replay_(sheet, payload) {
 
   const order = readOrder_(sheet, index);
   sendPendingEmails_(sheet, index, order, note);
-  return publicOrder_(order, note);
+  return publicOrder_(order, note, hasReceiptAccess_(note, payload.receiptToken));
 }
 
 function readNote_(sheet, index) {
@@ -440,6 +552,7 @@ function saveNote_(sheet, index, note) {
 }
 
 function writeOrder_(sheet, index, order, note) {
+  ensureOrderPaymentColumns_(sheet);
   if (index > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
   sheet.getRange(index, COLUMN.DATE).setNumberFormat("yyyy-mm-dd hh:mm:ss");
   sheet.getRange(index, COLUMN.STATUS).setDataValidation(statusValidation_());
@@ -449,14 +562,15 @@ function writeOrder_(sheet, index, order, note) {
   saveNote_(sheet, index, note);
 
   const [confirmLink, finalLink] = whatsAppLinks_(order);
-  sheet.getRange(index, 1, 1, HEADERS.length).setValues([[
+  sheet.getRange(index, 1, 1, PAYMENT_ACCOUNT_COLUMN).setValues([[
     order.id, order.date, order.status, hyperlink_(confirmLink, "Confirmar Datos"),
     hyperlink_(finalLink, "Transferencia Lista"), sheetText_(order.senderName),
     sheetText_(order.senderDocument), sheetText_(order.senderEmail), sheetText_(order.senderPhone),
     order.originCountry, order.originCurrency, order.originAmount, order.rate, order.destinationCountry,
     order.destinationCurrency, order.destinationAmount, sheetText_(order.originBank), sheetText_(order.reference),
     sheetText_(order.recipientName), sheetText_(order.recipientDocument), sheetText_(order.recipientBank),
-    order.accountType, sheetText_(order.accountNumber), sheetText_(order.recipientEmail)
+    order.accountType, sheetText_(order.accountNumber), sheetText_(order.recipientEmail),
+    note.depositAccount ? sheetText_(note.depositAccount.id + " - " + note.depositAccount.bank) : ""
   ]]);
   SpreadsheetApp.flush();
 }
@@ -478,7 +592,7 @@ function sheetText_(value) {
   return /^[=+@'\-]/.test(value) ? "'" + value : value;
 }
 
-function publicOrder_(order, note = {}) {
+function publicOrder_(order, note = {}, mayReadDeposit = false) {
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
   const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
   return {
@@ -492,6 +606,10 @@ function publicOrder_(order, note = {}) {
     monedaDestino: order.destinationCurrency,
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
+    ...(order.status === STATUSES[0] ? {
+      depositAccount: mayReadDeposit ? note.depositAccount ?? null : null,
+      ...(note.depositAccount && !mayReadDeposit ? { depositAccess: "original-link" } : {})
+    } : {}),
     ...(note.receiptTokenHash ? {
       comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2
     } : {})
@@ -580,7 +698,9 @@ function roundCurrency_(value, currency) {
 
 function getQuote_(origin, destination) {
   const day = Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd");
-  if (origin === destination) return { origin, destination, day, rate: 1, source: "local" };
+  if (origin === destination) {
+    return { origin, destination, day, rate: 1, source: "local", ...(origin === "USD" ? { usdRate: 1 } : {}) };
+  }
 
   const cache = CacheService.getScriptCache();
   const key = `rates-v1:${day}:${origin}`;
@@ -604,7 +724,7 @@ function getQuote_(origin, destination) {
     cache.put(key, JSON.stringify(entry), entry.source === "live" ? 21600 : 60);
   }
   const rate = Number((entry.rates[destination] * (1 - CONFIG.SPREAD_PERCENT / 100)).toPrecision(12));
-  return { origin, destination, day, rate, source: entry.source };
+  return { origin, destination, day, rate, source: entry.source, usdRate: entry.rates.USD };
 }
 
 function trackingUrl_(id) {
@@ -666,7 +786,7 @@ function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
 
   if (pendingReceived) {
     sendOperatorEmails_(sheet, index, note, "operatorReceived", operators, (operator) =>
-      emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP), operator));
+      emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP), operator, note.depositAccount));
   }
   if (pendingReceipt) {
     sendOperatorEmails_(sheet, index, note, "operatorReceipt", operators, (operator) =>
@@ -715,7 +835,7 @@ function sendOnce_(sheet, index, note, key, send) {
   }
 }
 
-function emailOperatorReceived_(order, link, operator) {
+function emailOperatorReceived_(order, link, operator, depositAccount) {
   const sent = money_(order.originAmount, order.originCurrency);
   const subject = `Nueva Solicitud ${order.id} - ${sent} a ${order.destinationCountry}`;
   const sections = [
@@ -730,7 +850,8 @@ function emailOperatorReceived_(order, link, operator) {
     ["Transferencia", [
       ["Envía", `${sent} (${order.originCountry})`], ["Tasa del día", rateText_(order)],
       ["Recibe", `${money_(order.destinationAmount, order.destinationCurrency)} (${order.destinationCountry})`],
-      ["Banco de origen", order.originBank], ["Referencia", order.reference]
+      ["Banco de origen", order.originBank], ["Referencia", order.reference],
+      ["Cuenta de pago", depositAccount ? `${depositAccount.id} - ${depositAccount.bank} (${depositAccount.alias})` : "Coordinar con el remitente"]
     ]],
     ["Destinatario", [
       ["Titular", order.recipientName], ["Documento", order.recipientDocument], ["Banco", order.recipientBank],
