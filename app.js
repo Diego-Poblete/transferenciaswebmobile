@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.28.6";
+const WEB_RELEASE = "2026.11.28.7";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -1028,6 +1028,12 @@ async function submitRegistration(attempt, verifyFirst) {
   if (isDefinitiveRegistration(result, attempt)) return result;
 
   showWizardMessage(`Estamos verificando si se guardó la solicitud ${attempt.id}…`);
+  if (!verifyFirst && result?.code === "SERVER_ERROR") {
+    // Replay also lets Apps Script finish any notifications left pending after saving.
+    const replay = await postRegistration(attempt, 12000);
+    if (isDefinitiveRegistration(replay, attempt)) return replay;
+    return await lookupRegistration(attempt) || replay;
+  }
   const existing = await lookupRegistration(attempt);
   if (existing) return existing;
   // The API deduplicates this exact ID and request key, even after a timeout.

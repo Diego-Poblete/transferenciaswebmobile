@@ -2,6 +2,10 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.28.7 · Web
+
+- Ante un error explícito de Apps Script, el navegador verifica el registro reenviando primero el mismo intento. Apps Script puede completar las notificaciones pendientes de la fila existente.
+
 ## 2026.11.28.6 · Web
 
 - Si el registro pierde su respuesta, la web busca la misma solicitud con la clave del enlace original. Si hace falta reenviar, conserva el mismo ID y la misma clave de registro.
