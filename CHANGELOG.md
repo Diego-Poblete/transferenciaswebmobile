@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.28.5 · Web
+
+- El seguimiento muestra las tres etapas en una barra horizontal con acciones de WhatsApp y Nueva solicitud.
+- Cada etapa abre su detalle mediante toque o teclado. Los checks, los pulsos y la celebración respetan la preferencia de movimiento reducido.
+
 ## 2026.11.28.4
 
 - Cada vista DEMO muestra el resultado guardado, la regla seleccionada, el tramo, el monto evaluado y la prioridad. Las cuentas de prueba se distinguen por su identificador ficticio.

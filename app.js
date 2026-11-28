@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.28.4";
+const WEB_RELEASE = "2026.11.28.5";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -108,7 +108,19 @@ const $ = (id) => document.getElementById(id);
 const wizard = $("wizard");
 const panels = [...document.querySelectorAll(".wizard-panel")];
 const stepMarkers = [...document.querySelectorAll(".step-marker")];
+const timelineStatus = document.querySelector(".timeline-status");
+const timeline = document.querySelector(".timeline-horizontal");
 const timelineNodes = [...document.querySelectorAll(".timeline-step")];
+const timelineConnectors = [...document.querySelectorAll(".timeline-connector")];
+const nodeDetail = $("node-detail-popover");
+const successBanner = $("success-banner");
+const NODE_STATES = {
+  complete: { text: "Completado OK ✓", badge: "badge-emerald" },
+  current: { text: "En curso • Esperando avance", badge: "badge-amber is-waiting" },
+  pending: { text: "Pendiente", badge: "badge-pending" }
+};
+const SVG_NS = "http://www.w3.org/2000/svg";
+const FALLBACK_CHECK = `<svg xmlns="${SVG_NS}" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>`;
 const currencyByCode = Object.fromEntries(Object.values(COUNTRIES).map((country) => [country.currency, country]));
 const amountInput = $("amount");
 const originSelect = $("origin");
@@ -146,6 +158,10 @@ let analyticsReferrer = "";
 let formStarted = false;
 let formSubmitted = false;
 let trackedStatus = "";
+let completedStages = 0;
+let nodeDetailTrigger = null;
+let celebrationTimer = 0;
+let checkSvgTemplate = parseCheckSvg(FALLBACK_CHECK);
 let siteSettings = { paymentMethods: {}, manualRates: {} };
 let settingsUntil = 0;
 let settingsRequest = null;
@@ -1086,23 +1102,179 @@ function showTrackingMessage(message = "", error = false) {
   $("tracking-message").hidden = !message;
 }
 
-function renderTracking(result) {
+function parseCheckSvg(markup) {
+  const source = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
+  if (source.localName !== "svg" || source.namespaceURI !== SVG_NS || !source.hasAttribute("viewBox")) return null;
+  const shapes = [...source.children].filter((shape) => shape.namespaceURI === SVG_NS &&
+    (shape.matches("path[d]") || shape.matches("polyline[points]")));
+  if (!shapes.length) return null;
+
+  // Rebuild the local artwork from geometry only before inserting it in the page.
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", source.getAttribute("viewBox"));
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("stroke-width", "2.5");
+  for (const shape of shapes) {
+    const path = document.createElementNS(SVG_NS, shape.localName);
+    for (const attribute of ["d", "points", "stroke-width"]) {
+      if (shape.hasAttribute(attribute)) path.setAttribute(attribute, shape.getAttribute(attribute));
+    }
+    svg.append(path);
+  }
+  return svg;
+}
+
+async function loadCheckSvg() {
+  try {
+    const response = await fetch("./check%20(1).svg");
+    if (!response.ok) return;
+    const check = parseCheckSvg(await response.text());
+    if (!check) return;
+    checkSvgTemplate = check;
+    if (!timelineStatus.hidden) {
+      for (const node of timelineNodes.slice(0, completedStages)) setNodeCheck(node);
+    }
+  } catch {
+    // Keep the inline check when the local asset is unavailable.
+  }
+}
+
+function setNodeCheck(node) {
+  const icon = node.querySelector(".node-icon");
+  const check = checkSvgTemplate.cloneNode(true);
+  const previous = icon.querySelector("svg");
+  if (previous) previous.replaceWith(check);
+  else icon.replaceChildren(check);
+  for (const path of check.querySelectorAll("path, polyline")) {
+    const length = path.getTotalLength?.();
+    if (length > 0) {
+      path.style.setProperty("--check-length", String(length));
+      path.dataset.checkTrace = "";
+    }
+  }
+}
+
+function updateNodeDetail(node) {
+  const state = NODE_STATES[node.dataset.state];
+  $("node-detail-badge").className = state.badge;
+  $("node-detail-badge").textContent = state.text;
+  $("node-detail-title").textContent = node.querySelector(".node-title").textContent;
+  $("node-detail-description").textContent = node.querySelector(".node-description").textContent;
+}
+
+function positionNodeDetail() {
+  if (!nodeDetailTrigger) return;
+  const bar = timelineStatus.parentElement.getBoundingClientRect();
+  const bottom = Math.max(0, window.innerHeight - bar.top) + 10;
+  nodeDetail.style.setProperty("--node-panel-bottom", `min(${bottom}px, 50dvh)`);
+}
+
+function openNodeDetail(node) {
+  if (timelineStatus.hidden || nodeDetail.open) return;
+  nodeDetailTrigger = node;
+  node.setAttribute("aria-expanded", "true");
+  updateNodeDetail(node);
+  positionNodeDetail();
+  nodeDetail.showModal();
+}
+
+function endFinalCelebration() {
+  clearTimeout(celebrationTimer);
+  successBanner.classList.remove("is-celebrating");
+  for (const layer of $("tracking").querySelectorAll(".celebration-particles")) layer.remove();
+}
+
+function triggerFinalCelebration() {
+  if (reducedMotion.matches) return;
+  const destinations = [timelineNodes[2].querySelector(".node-icon"), successBanner];
+  successBanner.classList.add("is-celebrating");
+  destinations.forEach((target, index) => {
+    const particles = document.createElement("span");
+    particles.className = "celebration-particles";
+    particles.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 9; i++) {
+      const spark = document.createElement("span");
+      const angle = (i / 9 + index / 18) * 2 * Math.PI;
+      const radius = 32 + (i % 3) * 9 + index * 14;
+      spark.className = "celebration-spark";
+      spark.style.setProperty("--spark-x", `${Math.cos(angle) * radius}px`);
+      spark.style.setProperty("--spark-y", `${Math.sin(angle) * radius}px`);
+      particles.append(spark);
+    }
+    target.append(particles);
+  });
+  celebrationTimer = setTimeout(endFinalCelebration, 800);
+}
+
+function clearTrackingMotion() {
+  endFinalCelebration();
+  for (const node of timelineNodes) node.classList.remove("is-check-animating");
+}
+
+function resetTrackingTimeline() {
+  if (nodeDetailTrigger) {
+    nodeDetailTrigger.setAttribute("aria-expanded", "false");
+    nodeDetailTrigger = null;
+  }
+  if (nodeDetail.open) nodeDetail.close();
+  timelineStatus.hidden = true;
+  completedStages = 0;
+  clearTrackingMotion();
+}
+
+function renderTimeline(completed, receiptReceived, replayChecks) {
+  const wasCompleted = completedStages;
+  const finished = completed === STAGES.length;
+  const reachedFinal = finished && wasCompleted < completed;
+  completedStages = completed;
+  timelineStatus.hidden = false;
+  successBanner.hidden = !finished;
+  timeline.classList.toggle("is-finished", finished);
+  if (!finished && wasCompleted === STAGES.length) endFinalCelebration();
+
+  timelineNodes.forEach((node, index) => {
+    const state = index < completed ? "complete" : index === completed ? "current" : "pending";
+    const previous = node.dataset.state;
+    node.dataset.state = state;
+    node.classList.toggle("is-waiting", state === "current");
+    if (state === "current") node.setAttribute("aria-current", "step");
+    else node.removeAttribute("aria-current");
+    node.setAttribute("aria-label", `${node.querySelector(".node-title").textContent}. ${NODE_STATES[state].text}`);
+    if (state === "complete" && (previous !== state || wasCompleted === 0)) setNodeCheck(node);
+    if (state !== "complete" && previous !== state) {
+      node.classList.remove("is-check-animating");
+      node.querySelector(".node-icon").textContent = String(index + 1);
+    }
+    node.querySelector(".node-description").textContent = index === 1 && state === "current" && receiptReceived
+      ? "Comprobante en revisión. El operador debe verificar el abono."
+      : STAGES[index][state];
+  });
+  timelineConnectors.forEach((connector, index) => {
+    connector.classList.toggle("is-complete", index + 1 < completed);
+    connector.classList.toggle("is-flowing", index + 1 === completed);
+  });
+  if (nodeDetailTrigger && nodeDetail.open) updateNodeDetail(nodeDetailTrigger);
+
+  if (reducedMotion.matches) {
+    clearTrackingMotion();
+    return;
+  }
+  const animate = timelineNodes.slice(replayChecks || reachedFinal ? 0 : wasCompleted, completed);
+  if (animate.length) {
+    for (const node of animate) node.classList.remove("is-check-animating");
+    void timeline.offsetWidth;
+    for (const node of animate) node.classList.add("is-check-animating");
+  }
+  if (reachedFinal) triggerFinalCelebration();
+}
+
+function renderTracking(result, replayChecks = false) {
   const completed = stageIndex(result.status) + 1;
   $("tracking-origin").textContent = formatMoney(result.montoOrigen, result.monedaOrigen);
   $("tracking-destination").textContent = formatMoney(result.montoDestino, result.monedaDestino);
   $("tracking-amounts").hidden = false;
   $("tracking-details").hidden = false;
-  $("success-banner").hidden = completed !== STAGES.length;
-  timelineNodes.forEach((node, index) => {
-    const state = index < completed ? "complete" : index === completed ? "current" : "pending";
-    node.dataset.state = state;
-    if (state === "current") node.setAttribute("aria-current", "step");
-    else node.removeAttribute("aria-current");
-    node.querySelector(".node-icon").textContent = state === "complete" ? "✓" : String(index + 1);
-    node.querySelector(".node-description").textContent = index === 1 && state === "current" && result.comprobanteRecibido
-      ? "Comprobante en revisión. El operador debe verificar el abono."
-      : STAGES[index][state];
-  });
+  renderTimeline(completed, result.comprobanteRecibido, replayChecks);
   renderPayment(result, completed);
   renderDeposit(result, completed);
   $("copy-link").disabled = false;
@@ -1325,6 +1497,7 @@ function openTracking(id, record = null, receiptToken = "") {
   trackingRequest = null;
   resetReceiptForm();
   resetDeposit();
+  resetTrackingTimeline();
   if (trackingId !== id) trackedStatus = "";
   trackingId = id;
   trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
@@ -1362,7 +1535,7 @@ async function refreshTracking(manual = false) {
   if (previewMode) {
     const record = previewRecord();
     if (record) {
-      renderTracking(record);
+      renderTracking(record, manual);
       showTrackingMessage(manual ? "Estado de prueba actualizado." : "");
     } else if (testPreview?.outcome) {
       $("copy-link").disabled = false;
@@ -1395,7 +1568,7 @@ async function refreshTracking(manual = false) {
     if (result?.ok && result.id === id && validTracking(result)) {
       if (performance.now() - started >= 3000) reportDiagnostic("TRACKING_SLOW", "seguimiento", performance.now() - started);
       if (manual) trackEvent("tracking_refresh", { result: "success" });
-      renderTracking(result);
+      renderTracking(result, manual);
       showTrackingMessage(manual ? "Estado actualizado." : "");
     } else {
       if (result?.code !== "NOT_FOUND") reportDiagnostic("TRACKING_ERROR", "seguimiento", performance.now() - started);
@@ -1509,6 +1682,7 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
   trackingRequest = null;
   resetReceiptForm();
   resetDeposit();
+  resetTrackingTimeline();
   trackingId = "";
   trackingReceiptToken = "";
   updateLocation();
@@ -1528,6 +1702,37 @@ updatePaymentMethods();
 updateAccountField();
 showStep(0, false);
 installGlassMotion();
+void loadCheckSvg();
+
+for (const node of timelineNodes) {
+  node.addEventListener("click", () => openNodeDetail(node));
+  node.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openNodeDetail(node);
+  });
+  node.addEventListener("animationend", (event) => {
+    if (event.animationName === "nodePop") node.classList.remove("is-check-animating");
+  });
+}
+nodeDetail.addEventListener("close", () => {
+  if (nodeDetail.open || !nodeDetailTrigger) return;
+  nodeDetailTrigger.setAttribute("aria-expanded", "false");
+  nodeDetailTrigger.focus({ preventScroll: true });
+  nodeDetailTrigger = null;
+});
+nodeDetail.addEventListener("click", (event) => {
+  if (event.target !== nodeDetail) return;
+  const rect = nodeDetail.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+    nodeDetail.close();
+  }
+});
+window.addEventListener("resize", positionNodeDetail);
+window.addEventListener("scroll", positionNodeDetail, { passive: true });
+reducedMotion.addEventListener?.("change", () => {
+  if (reducedMotion.matches) clearTrackingMotion();
+});
 
 function trackFormStart(event) {
   if (!formStarted && event.target.matches("input, select")) {

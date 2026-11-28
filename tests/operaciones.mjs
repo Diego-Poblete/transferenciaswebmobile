@@ -6,14 +6,18 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf
 const backend = read("Code.gs");
 const frontend = read("app.js");
 const html = read("index.html");
-const release = backend.match(/const API_RELEASE = "([^"]+)"/)?.[1];
-assert.ok(release);
-assert.ok(frontend.includes(`const WEB_RELEASE = "${release}"`));
-assert.ok(html.includes(`src="app.js?v=${release}"`));
+const apiRelease = backend.match(/const API_RELEASE = "([^"]+)"/)?.[1];
+const webRelease = frontend.match(/const WEB_RELEASE = "([^"]+)"/)?.[1];
+const releaseFormat = /^20\d{2}\.\d{2}\.\d{2}\.\d{1,3}$/;
+assert.match(apiRelease, releaseFormat);
+assert.match(webRelease, releaseFormat);
+assert.ok(html.includes(`src="app.js?v=${webRelease}"`));
+assert.ok(html.includes(`href="styles.css?v=${webRelease}"`));
+assert.ok(html.includes(`Versión web ${webRelease}</footer>`));
 assert.doesNotMatch(backend, /\|\|=|&&=|\?\?=/);
 new vm.Script(frontend);
 
-const context = vm.createContext({ assert, URL, console: { warn() {} } });
+const context = vm.createContext({ assert, URL, webRelease, console: { warn() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -106,13 +110,13 @@ new vm.Script(backend + `
   assert.equal(events.length, 0);
   assert.equal(doGet({ parameter: { health: "1" } }).ok, true);
 
-  const diagnostic = { action: "diagnostic", version: API_RELEASE, screen: "seguimiento", code: "TRACKING_SLOW", ms: 3100 };
+  const diagnostic = { action: "diagnostic", version: webRelease, screen: "seguimiento", code: "TRACKING_SLOW", ms: 3100 };
   const post = (payload) => doPost({ postData: { contents: JSON.stringify(payload) } });
   assert.equal(post({ ...diagnostic, email: "private@example.test" }).code, "INVALID_DIAGNOSTIC");
   assert.equal(post({ ...diagnostic, screen: "TRF-20261128-1234" }).code, "INVALID_DIAGNOSTIC");
   assert.equal(post(diagnostic).recorded, true);
   assert.equal(post(diagnostic).recorded, false);
   assert.equal(events.length, 1);
-  assert.equal(events[0].slice(1, 8).join("|"), "Web|" + API_RELEASE + "|" + API_RELEASE + "|seguimiento|TRACKING_SLOW|3100|NUEVO");
+  assert.equal(events[0].slice(1, 8).join("|"), "Web|" + webRelease + "|" + API_RELEASE + "|seguimiento|TRACKING_SLOW|3100|NUEVO");
 `, { filename: "Code.gs" }).runInContext(context);
 console.log("Versión, pruebas de solicitud, salud, privacidad y deduplicación correctas.");

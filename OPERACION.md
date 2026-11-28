@@ -2,13 +2,17 @@
 
 La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los enlaces de prueba abren el resultado guardado con datos ficticios. La simulación usa la lógica de cotización y selección de cuenta del registro real con la configuración del entorno seleccionado.
 
-## Activa la versión
+## Verifica la versión publicada
+
+La web muestra **Versión web 2026.11.28.5** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+
+### Cuando haya cambios de API
 
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
 4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.28.4"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
-5. Verifica que el pie de la web muestre **Versión web 2026.11.28.4** y ejecuta las filas de prueba antes de aceptar la publicación. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
+5. Ejecuta las filas de prueba después de activar la API. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Ejecuta solicitudes ficticias
 

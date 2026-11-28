@@ -57,6 +57,10 @@ Conserva los IDs, los roles, los estados ARIA y las clases funcionales cuando mo
 
 En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el alias en `.badge-amber`, el monto en una `.glass-surface-elevated` y una lista semántica `<dl>`. Usa `.button.btn-glass-secondary` para copiar y `.glass-toast` con `role="status"` para confirmar la acción durante dos segundos.
 
+La barra inferior `.action-bar.tracking-bar` usa cristal reforzado con `--glass-tracking-blur`, borde especular y relleno de área segura. Coloca `.timeline-horizontal` encima de la fila de WhatsApp y Nueva solicitud. Cada `.timeline-step` tiene un área táctil de 48 px, un nombre accesible con su estado y `aria-current="step"` cuando corresponde. Los conectores son decorativos.
+
+`#node-detail-popover` reutiliza `.glass-modal` y aparece sobre la barra con fondo difuminado. El diálogo toma la descripción de `.node-description` y muestra la insignia del estado. Admite toque, Enter y Espacio para abrir, y Entendido, Escape o un toque fuera para cerrar y devolver el foco a la etapa.
+
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
 El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
@@ -79,8 +83,12 @@ La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semá
 | Cambio de paso | 300 ms, opacidad y recorrido de 10 px con escala 0,985 → 1 |
 | Intercambio de monedas | 180° durante `--swap-duration` 380 ms |
 | Destello de acción | 650 ms en foco o puntero, con `--ease-spring` |
-| Nodo en curso | Dos pulsos de 2,4 s en el anillo ámbar |
+| Etapa en curso | `.is-waiting` activa dos anillos con 0,9 s de desfase. `.timeline-connector.is-flowing` desplaza un haz cada 1,7 s |
+| Etapa completada | `.is-check-animating` aplica 420 ms de rebote y 380 ms de trazo SVG. La actualización manual repite los checks con 140 ms entre etapas |
+| Transferencia enviada | `.timeline-horizontal.is-finished` aplica el gradiente ámbar a esmeralda. `.is-celebrating` activa el barrido del banner y 18 partículas de 750 ms al llegar al estado final |
 
-Usa `--ease-spring`, definido como `cubic-bezier(0.22, 1, 0.36, 1)`. El reflejo actualiza `--glow-x` y `--glow-y` mediante delegación y un máximo de un cuadro de animación pendiente. Anima transformaciones u opacidad sin añadir bucles continuos. Las preferencias `prefers-reduced-motion` y `prefers-reduced-transparency` suprimen los efectos correspondientes.
+Usa `--ease-spring`, definido como `cubic-bezier(0.22, 1, 0.36, 1)`. El reflejo actualiza `--glow-x` y `--glow-y` mediante delegación y un máximo de un cuadro de animación pendiente. Reserva los bucles para señalar la etapa activa. `prefers-reduced-motion` conserva los checks y conectores estáticos y desactiva las partículas, el trazo y los pulsos. `prefers-reduced-transparency` desactiva el desenfoque y aplica fondos opacos.
+
+El check de etapa mide 18 × 18 px y usa `--check-white`. `app.js` carga y reutiliza el SVG derivado del trazo de `check (1).json`. Si falla la carga, usa la versión SVG integrada. Conserva el trazo abierto para medir su longitud y animarlo.
 
 Antes de publicar una vista, revisa el flujo a 320 y 390 px, la vista de escritorio, el teclado y la preferencia de movimiento reducido.
