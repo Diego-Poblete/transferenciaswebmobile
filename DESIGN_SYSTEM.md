@@ -57,6 +57,8 @@ Conserva los IDs, los roles, los estados ARIA y las clases funcionales cuando mo
 
 En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el alias en `.badge-amber`, el monto en una `.glass-surface-elevated` y una lista semántica `<dl>`. Usa `.button.btn-glass-secondary` para copiar y `.glass-toast` con `role="status"` para confirmar la acción durante dos segundos.
 
+La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
+
 ## Contraste y acceso
 
 - Verifica 4,5:1 para texto normal y 3:1 para texto grande, indicadores de foco y límites necesarios de controles. Mide sobre el punto más exigente del degradado o la superficie compuesta. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)

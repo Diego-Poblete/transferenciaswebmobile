@@ -34,6 +34,18 @@
     </header>
 
     <main class="main-content">
+      <section id="preview-controls" class="card glass-surface preview-controls" aria-labelledby="preview-title" hidden>
+        <div class="preview-header">
+          <h2 id="preview-title">Vista de prueba</h2>
+          <a class="button btn-glass-secondary" href="./" aria-label="Salir de la prueba">Salir</a>
+        </div>
+        <p id="preview-help">Usa datos ficticios para revisar la pantalla y sus acciones.</p>
+        <label class="field" for="preview-screen">Pantalla</label>
+        <div class="preview-picker">
+          <select id="preview-screen" class="glass-input" aria-describedby="preview-help"></select>
+          <button id="preview-open" class="button btn-amber-glow" type="button" aria-label="Ver pantalla de prueba">Ver</button>
+        </div>
+      </section>
       <form id="wizard" class="wizard" novalidate>
         <div class="wizard-content">
           <nav aria-label="Progreso de la solicitud" class="wizard-nav">

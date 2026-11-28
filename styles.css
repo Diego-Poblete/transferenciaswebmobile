@@ -444,6 +444,12 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   font-size: 0.875rem;
 }
 
+.preview-controls { display: grid; gap: 0.55rem; margin: 0.95rem var(--gutter) 0; }
+.preview-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.55rem; }
+.preview-header h2 { margin: 0; color: var(--amber-gold); font-size: 1.1rem; }
+.preview-controls p { color: var(--text-secondary); font-size: 0.875rem; }
+.preview-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.55rem; }
+.preview-picker select { width: 100%; min-width: 0; }
 .tracking-card, .payment-card { margin-bottom: 0.95rem; }
 .deposit-card { display: grid; gap: 0.9rem; margin-bottom: 0.95rem; }
 .deposit-header { display: grid; gap: 0.5rem; }

@@ -78,3 +78,35 @@ Prueba con datos ficticios de remitente y una regla configurada por el operador,
 - El margen inicial es **0%**. Para modificarlo, actualiza `CONFIG.SPREAD_PERCENT` en `app.js` y `Code.gs` y vuelve a publicar ambos. Si cambias las tasas de respaldo, actualiza ambas copias de `FALLBACK_RATES_USD`.
 - Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
 - Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
+
+## Revisa una pantalla directamente
+
+Abre la [vista de prueba](https://diego-poblete.github.io/transferenciaswebmobile/?preview=remitente), elige **Pantalla** y pulsa **Ver**. Puedes copiar la dirección del navegador para volver a la misma pantalla luego de publicar cambios. Los pasos del formulario muestran datos ficticios. Las consultas, las cotizaciones, los comprobantes y WhatsApp se simulan en el navegador, y Google Analytics permanece desactivado en esta vista.
+
+| Pantalla | Acceso directo |
+| --- | --- |
+| Remitente, cotización y destinatario | [Remitente](https://diego-poblete.github.io/transferenciaswebmobile/?preview=remitente) · [Cotización](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cotizacion) · [Destinatario](https://diego-poblete.github.io/transferenciaswebmobile/?preview=destinatario) |
+| Cuenta bancaria y carga de comprobante | [Datos para pagar](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cuenta-pago) |
+| Sin cuenta asignada o consulta solo con el ID | [Sin cuenta](https://diego-poblete.github.io/transferenciaswebmobile/?preview=sin-cuenta) · [Seguimiento público](https://diego-poblete.github.io/transferenciaswebmobile/?preview=enlace-publico) |
+| Comprobante, pago y cierre | [En revisión](https://diego-poblete.github.io/transferenciaswebmobile/?preview=comprobante-recibido) · [Pago confirmado](https://diego-poblete.github.io/transferenciaswebmobile/?preview=pago-confirmado) · [Transferencia completada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada) |
+| Error de consulta | [Solicitud no encontrada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=error-seguimiento) |
+
+Para revisar un cambio local de frontend, sirve la carpeta del proyecto con un servidor estático y añade la misma consulta a la URL, por ejemplo `http://localhost:8000/?preview=cuenta-pago`. Esta prueba verifica el contenido y comportamiento de la interfaz con escenarios conocidos. La entrega de correos y la configuración real de cuentas se verifican con el flujo de Apps Script.
+
+## Activa Google Analytics 4
+
+1. En Google Analytics, crea o selecciona un **flujo de datos web** y copia su ID de medición `G-…`. En ese flujo, apaga **Medición mejorada** antes de publicar el ID. La web ya envía vistas y acciones de forma manual. Así evitas duplicados y la captura automática de URLs de seguimiento y de enlaces de WhatsApp. [Medición mejorada](https://support.google.com/analytics/answer/9216061) · [Vistas de página manuales](https://developers.google.com/analytics/devguides/collection/ga4/views)
+2. En `app.js`, pega tu ID en `CONFIG.GA_MEASUREMENT_ID` y publica en GitHub Pages. El campo vacío mantiene desactivada la etiqueta. Este cambio solo requiere publicar el frontend.
+3. Abre el sitio público con `?analytics_debug=1` y revisa **DebugView** en GA4. Para probar los eventos sin registrar una solicitud, cambia de pantalla en el formulario o consulta un código de prueba. Para comprobar `generate_lead`, registra una solicitud real de prueba con datos ficticios que controles. [DebugView](https://support.google.com/analytics/answer/7201382)
+
+| Eventos | Cuándo se registran |
+| --- | --- |
+| `page_view` | Al entrar a cada uno de los tres pasos o al seguimiento. La URL medida identifica la pantalla. |
+| `form_start`, `form_submit` | Primera interacción con un campo y primer intento de registro válido de ese formulario. |
+| `generate_lead` | Apps Script confirma el registro de la solicitud. Es el evento que puedes marcar como clave. |
+| `search`, `select_content` | Se consulta un código de seguimiento o se pulsa uno de los enlaces de WhatsApp. |
+| `quote_pair_changed` | Cambia el par de monedas de la cotización. |
+| `tracking_status_view`, `tracking_refresh` | Se muestra un estado nuevo o se actualiza manualmente el seguimiento. |
+| `payment_details_copy`, `tracking_link_copy`, `receipt_upload` | Se copian datos de pago o el enlace de seguimiento, o hay un resultado de carga de comprobante. |
+
+La instrumentación envía nombres de pantalla, códigos de moneda y resultados predefinidos. Excluye códigos de solicitud, claves, importes, datos personales, datos bancarios y contenido de comprobantes. Para desglosar informes por valores como `tracking_status`, `copy_target` o `result`, configúralos como dimensiones personalizadas de evento. [Eventos recomendados](https://developers.google.com/analytics/devguides/collection/ga4/reference/events) · [Dimensiones personalizadas](https://support.google.com/analytics/answer/14239696)
