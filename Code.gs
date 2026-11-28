@@ -378,7 +378,8 @@ function readOperationalSettings_(spreadsheet) {
     if (String(active).trim().toUpperCase() !== "SI") continue;
     if (type === "MEDIO_PAGO" && (origin === "TODOS" || Object.prototype.hasOwnProperty.call(COUNTRIES, origin)) &&
         typeof value === "string" && value.trim() && value.length <= 120) {
-      (result.paymentMethods[origin] ||= []).push(value.trim());
+      if (!result.paymentMethods[origin]) result.paymentMethods[origin] = [];
+      result.paymentMethods[origin].push(value.trim());
     } else if (type === "TASA") {
       if (origin === destination ||
           ![origin, destination].every((code) => Object.prototype.hasOwnProperty.call(CONFIG.FALLBACK_RATES_USD, code)) ||
