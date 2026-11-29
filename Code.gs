@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.29.1";
+const API_RELEASE = "2026.11.29.2";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -59,6 +59,10 @@ const PAYMENT_ACCOUNT_COLUMN = 25;
 const ORDER_RECEIPT_COLUMN = 26;
 const ORDER_OPERATOR_HEADER = "Operador a cargo";
 const ORDER_DETAIL_HEADERS = ["Nacionalidad", "Titular del medio de pago", "Correo del medio de pago"];
+const ORDER_FINANCE_COLUMN = ORDER_RECEIPT_COLUMN + 2 + ORDER_DETAIL_HEADERS.length;
+const ORDER_FINANCE_HEADERS = [
+  "Comisión %", "Monto comisión", "Total a depositar", "Monto final transferido", "Referencia de envío"
+];
 const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
 const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
@@ -111,13 +115,14 @@ function instalarTriggers() {
     if (sheet.getMaxRows() < 2) sheet.insertRowsAfter(1, 1);
     ensureOrderPaymentColumns_(sheet);
     ensureOrderDetailColumns_(sheet);
+    ensureOrderFinanceColumns_(sheet);
     preparePaymentAccountsSheet_(spreadsheet);
     prepareOperationalSettings_(spreadsheet);
     migrateStatuses_(sheet);
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
     prepareTestEnvironment_(prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS));
-    prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS);
+    prepareCommissionSetting_(prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS));
     prepareOperationsSheet_(spreadsheet, QA_ACCOUNTS_SHEET_NAME, [...PAYMENT_ACCOUNT_HEADERS, "Medio de pago"]);
     prepareOperationsSheet_(spreadsheet, INCIDENT_SHEET_NAME, INCIDENT_HEADERS);
     backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
@@ -143,6 +148,10 @@ function doPost(event) {
       screen = "seguimiento";
       return json_(uploadReceipt_(payload));
     }
+    if (payload.action === "downloadVoucher") {
+      screen = "seguimiento";
+      return json_(length <= 512 ? downloadVoucher_(payload) : failure_("INVALID_REQUEST", "Solicitud de voucher inválida."));
+    }
     if (length > 8192 || typeof payload.requestKey !== "string" || !KEY_PATTERN.test(payload.requestKey) ||
         (payload.receiptToken !== undefined &&
           (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)))) {
@@ -158,10 +167,12 @@ function doPost(event) {
 
     const settings = readOperationalSettings_(sheet.getParent());
     const order = validateOrder_(payload, settings);
-    const quote = getQuote_(order.originCurrency, order.destinationCurrency, settings.manualRates);
-    if (payload.quoteDay !== quote.day || payload.rate !== quote.rate) {
+    const quote = { ...getQuote_(order.originCurrency, order.destinationCurrency, settings.manualRates),
+      commissionPercent: settings.commissionPercent };
+    if (payload.quoteDay !== quote.day || payload.rate !== quote.rate ||
+        (payload.commissionPercent ?? 0) !== quote.commissionPercent) {
       const provider = settings.rateSources[`${quote.origin}:${quote.destination}`];
-      return json_(failure_("QUOTE_CHANGED", "La tasa cambió. Revisa la cotización actualizada.", {
+      return json_(failure_("QUOTE_CHANGED", "La cotización cambió. Revisa la tasa, la comisión y el total a depositar.", {
         quote: provider && quote.source === "manual" ? { ...quote, provider } : quote
       }));
     }
@@ -182,8 +193,9 @@ function doPost(event) {
       const note = { requestKey: payload.requestKey };
       if (payload.receiptToken) {
         note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
+        if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
         try {
-          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.originAmount, usdEquivalent,
+          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
             sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
         } catch {
           saveServerIncident_(sheet.getParent(), "PAYMENT_RULES_ERROR", "revision");
@@ -252,6 +264,10 @@ function onEditInstallable(event) {
       const order = readOrder_(sheet, index);
       if (!ID_PATTERN.test(order.id)) continue;
       const note = readNote_(sheet, index);
+      if (order.status !== STATUSES[2] && note.completedAt) {
+        delete note.completedAt;
+        saveNote_(sheet, index, note);
+      }
       if (order.status === STATUSES[1] && !note.paymentConfirmedAt) {
         note.paymentConfirmedAt = new Date().toISOString();
         saveNote_(sheet, index, note);
@@ -264,6 +280,16 @@ function onEditInstallable(event) {
           sheet.getParent().toast("Marca Pago confirmado antes de marcar Transferencia enviada.", "Transferencias Express");
           continue;
         }
+        if (note.requireFinalAmount && !validFinalAmount_(order)) {
+          sheet.getRange(index, COLUMN.STATUS).setValue(STATUSES[1]);
+          sheet.getParent().toast("Ingresa el monto final transferido en la moneda de destino antes de cerrar la solicitud.", "Transferencias Express");
+          continue;
+        }
+        if (validFinalAmount_(order) && !note.completedAt) {
+          note.completedAt = new Date().toISOString();
+          saveNote_(sheet, index, note);
+        }
+        sheet.getRange(index, COLUMN.FINAL_WHATSAPP).setFormula(hyperlink_(whatsAppLinks_(order)[1], "Transferencia Lista"));
         sendPendingEmails_(sheet, index, order, note);
       }
     }
@@ -414,7 +440,8 @@ function simulateOrder_(values, book, settings, code, demoAccounts = null) {
     if (!String(name).trim() || !originCurrency || !destinationCurrency || !method) {
       invalid_("Completa caso, origen, destino y medio de pago.");
     }
-    const quote = getQuote_(originCurrency, destinationCurrency, settings.manualRates, Boolean(demoAccounts));
+    const quote = { ...getQuote_(originCurrency, destinationCurrency, settings.manualRates, Boolean(demoAccounts)),
+      commissionPercent: settings.commissionPercent };
     const order = validateOrder_({
       formVersion: 2, senderName: "Remitente de prueba", senderNationality: "Chilena", senderDocument: "DOC-PRUEBA",
       senderEmail: "remitente@example.test", senderPhone: "+56900000000",
@@ -426,16 +453,16 @@ function simulateOrder_(values, book, settings, code, demoAccounts = null) {
     }, settings);
     const usd = priceOrder_(order, quote);
     const rules = demoAccounts || preparePaymentAccountsSheet_(book);
-    const match = selectPaymentAccount_(rules, originCurrency, order.originAmount, usd, method, Boolean(demoAccounts));
+    const match = selectPaymentAccount_(rules, originCurrency, order.totalDue, usd, method, Boolean(demoAccounts));
     const result = match?.account.id ?? "SIN_CUENTA";
     const unit = match?.mode === "USD_EQUIV" ? "USD" : originCurrency;
     const range = match && (match.max === Infinity ? `desde ${match.min} ${unit}, sin máximo` : `${match.min} a ${match.max} ${unit}`);
     const detail = match
       ? `Regla ${result}. Tramo ${range}. Evaluado ${match.amount} ${unit}. Prioridad ${match.priority}.`
-      : `Ninguna regla coincide con ${method} para ${order.originAmount} ${originCurrency} (equivale a ${usd} USD).`;
+      : `Ninguna regla coincide con ${method} para ${order.totalDue} ${originCurrency} (equivale a ${usd} USD).`;
     return {
       result, usd, dest: order.destinationAmount, detail,
-      url: testPreviewUrl_(previewInput, result, order.destinationAmount, usd, match)
+      url: testPreviewUrl_({ ...previewInput, commissionPercent: order.commissionPercent }, result, order.destinationAmount, usd, match)
     };
   } catch (error) {
     const result = error.condition === "MEDIO_NO_OFRECIDO" ? error.condition :
@@ -462,6 +489,7 @@ function testPreviewUrl_(input, result, receive, usd, match) {
   if (typeof input.amount === "number" && input.amount > 0 && input.amount <= CONFIG.MAX_AMOUNT) params.envia = input.amount;
   if (receive !== undefined) params.recibe = receive;
   if (usd !== undefined) params.usd = usd;
+  if (input.commissionPercent > 0) params.comision = input.commissionPercent;
   if (input.demo && result === "INVALID_REQUEST" && ["CUENTA_VE", "PAGO_MOVIL_VE"].includes(input.reason)) {
     params.motivo = input.reason;
   }
@@ -479,12 +507,15 @@ function testPreviewUrl_(input, result, receive, usd, match) {
 
 function priceOrder_(order, quote) {
   order.rate = quote.rate;
+  order.commissionPercent = quote.commissionPercent ?? 0;
+  order.commissionAmount = roundCurrency_(order.originAmount * order.commissionPercent / 100, order.originCurrency);
+  order.totalDue = roundCurrency_(order.originAmount + order.commissionAmount, order.originCurrency);
   order.destinationAmount = roundCurrency_(order.originAmount * order.rate, order.destinationCurrency);
-  if (!(order.destinationAmount > 0 && order.destinationAmount <= CONFIG.MAX_AMOUNT)) {
-    invalid_("El monto a recibir está fuera del rango permitido.");
+  if (!(order.destinationAmount > 0 && order.destinationAmount <= CONFIG.MAX_AMOUNT) || order.totalDue > CONFIG.MAX_AMOUNT) {
+    invalid_("El total a depositar o el monto a recibir está fuera del rango permitido.");
   }
   const usdRate = quote.usdRate ?? getQuote_(order.originCurrency, "USD").usdRate;
-  return roundCurrency_(order.originAmount * usdRate, "USD");
+  return roundCurrency_(order.totalDue * usdRate, "USD");
 }
 
 function receiveDiagnostic_(payload, length) {
@@ -645,10 +676,33 @@ function prepareOperationalSettings_(spreadsheet) {
     sheet.getRange(1, 1, 1, SETTINGS_HEADERS.length).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
     sheet.setFrozenRows(1);
   }
+  prepareCommissionSetting_(sheet);
+}
+
+function prepareCommissionSetting_(sheet) {
+  const rows = sheet.getLastRow();
+  const values = rows > 1 ? sheet.getRange(2, 1, rows - 1, 1).getValues() : [];
+  let row = values.findIndex(([type]) => type === "COMISION") + 2;
+  if (row === 1) {
+    row = rows + 1;
+    if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+    sheet.getRange(row, 1, 1, SETTINGS_HEADERS.length).setValues([["COMISION", "TODOS", "", 0, ""]]);
+  }
+  sheet.getRange(row, 4).setNumberFormat("0.##").setNote("Escribe 2 para cobrar 2 %. Marca Activa para sumarlo al total a depositar.")
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireNumberBetween(0, 100).setAllowInvalid(false).build());
+  const checkbox = sheet.getRange(row, 5);
+  const value = checkbox.getValue();
+  if (value === "SI" || value === true) checkbox.setValue("OK");
+  else if (value === "NO" || value === false) checkbox.clearContent();
+  checkbox.setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox("OK").setAllowInvalid(false).build());
+}
+
+function validCommission_(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
 function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME) {
-  const result = { paymentMethods: { TODOS: [] }, manualRates: {}, rateSources: {} };
+  const result = { paymentMethods: { TODOS: [] }, manualRates: {}, rateSources: {}, commissionPercent: 0 };
   const sheet = spreadsheet.getSheetByName(name);
   if (!sheet || !sheet.getLastRow()) {
     result.paymentMethods.TODOS = [DEFAULT_PAYMENT_METHOD];
@@ -657,7 +711,15 @@ function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME
   const [headers, ...rows] = sheet.getRange(1, 1, sheet.getLastRow(), SETTINGS_HEADERS.length).getValues();
   if (!headers.every((value, i) => value === SETTINGS_HEADERS[i])) throw new Error("Revisa los encabezados de " + name + ".");
   const rateRows = new Map();
+  let commissionActive = false;
   for (const [index, [type, origin, destination, value, active]] of rows.entries()) {
+    if (type === "COMISION") {
+      if (active !== "OK" && active !== true) continue;
+      if (!validCommission_(value) || commissionActive) throw new Error("Deja una sola comisión activa entre 0 y 100 en " + name + ".");
+      commissionActive = true;
+      result.commissionPercent = value;
+      continue;
+    }
     if (String(active).trim().toUpperCase() !== "SI") continue;
     if (type === "MEDIO_PAGO" && (origin === "TODOS" || Object.prototype.hasOwnProperty.call(COUNTRIES, origin)) &&
         typeof value === "string" && value.trim() && value.length <= 120) {
@@ -736,6 +798,10 @@ function ensureOrderPaymentColumns_(sheet) {
 function ensureOrderDetailColumns_(sheet) {
   ensureOrderColumn_(sheet, ORDER_OPERATOR_HEADER, ORDER_RECEIPT_COLUMN + 1);
   ORDER_DETAIL_HEADERS.forEach((header, i) => ensureOrderColumn_(sheet, header, ORDER_RECEIPT_COLUMN + 2 + i));
+}
+
+function ensureOrderFinanceColumns_(sheet) {
+  ORDER_FINANCE_HEADERS.forEach((header, i) => ensureOrderColumn_(sheet, header, ORDER_FINANCE_COLUMN + i));
 }
 
 function preparePaymentAccountsSheet_(spreadsheet) {
@@ -950,6 +1016,7 @@ function saveNote_(sheet, index, note) {
 function writeOrder_(sheet, index, order, note) {
   ensureOrderPaymentColumns_(sheet);
   ensureOrderDetailColumns_(sheet);
+  ensureOrderFinanceColumns_(sheet);
   if (index > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
   sheet.getRange(index, COLUMN.DATE).setNumberFormat("yyyy-mm-dd hh:mm:ss");
   sheet.getRange(index, COLUMN.STATUS).setDataValidation(statusValidation_());
@@ -957,10 +1024,11 @@ function writeOrder_(sheet, index, order, note) {
   sheet.getRange(index, 14, 1, 2).setNumberFormat("@");
   sheet.getRange(index, 17, 1, 8).setNumberFormat("@");
   sheet.getRange(index, ORDER_RECEIPT_COLUMN + 2, 1, ORDER_DETAIL_HEADERS.length).setNumberFormat("@");
+  sheet.getRange(index, ORDER_FINANCE_COLUMN + 4).setNumberFormat("@");
   saveNote_(sheet, index, note);
 
   const [confirmLink, finalLink] = whatsAppLinks_(order);
-  sheet.getRange(index, 1, 1, ORDER_RECEIPT_COLUMN + 1 + ORDER_DETAIL_HEADERS.length).setValues([[
+  sheet.getRange(index, 1, 1, ORDER_FINANCE_COLUMN + ORDER_FINANCE_HEADERS.length - 1).setValues([[
     order.id, order.date, order.status, hyperlink_(confirmLink, "Confirmar Datos"),
     hyperlink_(finalLink, "Transferencia Lista"), sheetText_(order.senderName),
     sheetText_(order.senderDocument), sheetText_(order.senderEmail), sheetText_(order.senderPhone),
@@ -969,7 +1037,8 @@ function writeOrder_(sheet, index, order, note) {
     sheetText_(order.recipientName), sheetText_(order.recipientDocument), sheetText_(order.recipientBank),
     order.accountType, sheetText_(order.accountNumber), sheetText_(order.recipientEmail),
     note.depositAccount ? sheetText_(note.depositAccount.id + " - " + note.depositAccount.bank) : "",
-    "", "", ...[order.senderNationality, order.payerName, order.payerEmail].map(sheetText_)
+    "", "", ...[order.senderNationality, order.payerName, order.payerEmail].map(sheetText_),
+    order.commissionPercent, order.commissionAmount, order.totalDue, "", ""
   ]]);
   SpreadsheetApp.flush();
 }
@@ -983,11 +1052,18 @@ function readOrder_(sheet, index) {
   const [senderNationality = "", payerName = "", payerEmail = ""] = sheet.getLastColumn() >= firstExtra + 2 &&
     sheet.getRange(1, firstExtra).getValue() === ORDER_DETAIL_HEADERS[0] ?
     sheet.getRange(index, firstExtra, 1, ORDER_DETAIL_HEADERS.length).getValues()[0] : [];
+  const [commissionPercent, commissionAmount, totalDue, finalAmount, finalReference] =
+    sheet.getLastColumn() >= ORDER_FINANCE_COLUMN + ORDER_FINANCE_HEADERS.length - 1 &&
+    sheet.getRange(1, ORDER_FINANCE_COLUMN).getValue() === ORDER_FINANCE_HEADERS[0] ?
+      sheet.getRange(index, ORDER_FINANCE_COLUMN, 1, ORDER_FINANCE_HEADERS.length).getValues()[0] : [];
   return {
     id, date, status: normalizeStatus_(status), senderName, senderDocument, senderEmail, senderPhone, originCountry,
     originCurrency, originAmount, rate, destinationCountry, destinationCurrency, destinationAmount,
     originBank, reference, recipientName, recipientDocument, recipientBank, accountType, accountNumber, recipientEmail,
-    senderNationality, payerName, payerEmail
+    senderNationality, payerName, payerEmail, finalAmount, finalReference,
+    commissionPercent: validCommission_(commissionPercent) ? commissionPercent : 0,
+    commissionAmount: typeof commissionAmount === "number" ? commissionAmount : 0,
+    totalDue: typeof totalDue === "number" && totalDue >= originAmount ? totalDue : originAmount
   };
 }
 
@@ -999,15 +1075,20 @@ function sheetText_(value) {
 function publicOrder_(order, note = {}, mayReadDeposit = false, operatorWhatsapp = "") {
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
   const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
+  const awaitingFinal = order.status === STATUSES[2] && note.requireFinalAmount && (!validFinalAmount_(order) || !note.completedAt);
   return {
     ok: true,
-    status: awaitingPayment ? STATUSES[0] : order.status,
+    status: awaitingPayment ? STATUSES[0] : awaitingFinal ? STATUSES[1] : order.status,
     id: order.id,
     fecha: order.date instanceof Date ? order.date.toISOString() : String(order.date),
     montoOrigen: order.originAmount,
     monedaOrigen: order.originCurrency,
     montoDestino: order.destinationAmount,
     monedaDestino: order.destinationCurrency,
+    ...(order.commissionPercent > 0 ? {
+      comisionPorcentaje: order.commissionPercent, comisionMonto: order.commissionAmount, totalDepositar: order.totalDue
+    } : {}),
+    ...(mayReadDeposit && voucherReady_(order, note) ? { voucherDisponible: true, montoFinal: order.finalAmount } : {}),
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
     ...(mayReadDeposit && operatorWhatsapp ? { operatorWhatsapp } : {}),
@@ -1019,6 +1100,76 @@ function publicOrder_(order, note = {}, mayReadDeposit = false, operatorWhatsapp
       comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2
     } : {})
   };
+}
+
+function validFinalAmount_(order) {
+  const amount = order.finalAmount;
+  return typeof amount === "number" && Number.isFinite(amount) && amount > 0 && amount <= CONFIG.MAX_AMOUNT &&
+    amount === roundCurrency_(amount, order.destinationCurrency);
+}
+
+function voucherReady_(order, note) {
+  return order.status === STATUSES[2] && validFinalAmount_(order) &&
+    (!note.receiptTokenHash || Boolean(note.paymentConfirmedAt)) &&
+    (!note.requireFinalAmount || Boolean(note.completedAt));
+}
+
+function downloadVoucher_(payload) {
+  const invalidLink = () => failure_("INVALID_VOUCHER_LINK", "Abre el enlace original de la solicitud para descargar el voucher.");
+  if (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)) return invalidLink();
+  const sheet = getSheet_();
+  const index = findRow_(sheet, payload.id);
+  if (!index) return invalidLink();
+  const note = readNote_(sheet, index);
+  if (!hasReceiptAccess_(note, payload.receiptToken)) return invalidLink();
+  const order = readOrder_(sheet, index);
+  if (!voucherReady_(order, note)) return failure_("VOUCHER_UNAVAILABLE", "El voucher queda disponible al confirmar el envío final.");
+  const fileName = `Voucher-${order.id}.pdf`;
+  const pdf = Utilities.newBlob(voucherHtml_(order, note), "text/html", "voucher.html").getAs("application/pdf");
+  return { ok: true, id: order.id, fileName, data: Utilities.base64Encode(pdf.getBytes()) };
+}
+
+function voucherHtml_(order, note) {
+  const origin = order.originCurrency;
+  const destination = order.destinationCurrency;
+  const date = (value) => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? "—" : Utilities.formatDate(parsed, CONFIG.TIME_ZONE, "dd/MM/yyyy HH:mm");
+  };
+  const page = (title, rows, number) => `
+      <section class="page page-${number}">
+        <p class="brand">Transferencias Express</p>
+        <h1>${escapeHtml_(title)}</h1>
+        <p class="identifier">${escapeHtml_(order.id)}</p>
+        <table>${rows.map(([label, value]) => `<tr><th scope="row">${escapeHtml_(label)}</th><td>${escapeHtml_(value || "—")}</td></tr>`).join("")}</table>
+        <p class="footer">${number} de 2 · Voucher de transferencia</p>
+      </section>`;
+  const requested = page("Solicitud de transferencia", [
+    ["Fecha de solicitud (Santiago)", date(order.date)], ["Remitente", order.senderName],
+    ["Destino", order.destinationCountry], ["Monto solicitado", money_(order.originAmount, origin)],
+    ["Tasa de cambio", rateText_(order)], ["Monto cotizado a recibir", money_(order.destinationAmount, destination)],
+    ["Comisión", `${money_(order.commissionAmount, origin)} (${order.commissionPercent.toLocaleString("es-CL")} %)`],
+    ["Total a depositar", money_(order.totalDue, origin)], ["Medio de pago", order.originBank], ["Referencia", order.reference]
+  ], 1);
+  const transferred = page("Transferencia confirmada", [
+    ["Fecha de confirmación (Santiago)", date(note.completedAt)], ["Destinatario", order.recipientName],
+    ["Banco de destino", order.recipientBank], ["Monto cotizado a recibir", money_(order.destinationAmount, destination)],
+    ["Monto final transferido", money_(order.finalAmount, destination)], ["Referencia de envío", order.finalReference]
+  ], 2);
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><style>
+    @page { size: A4; margin: 18mm; }
+    body { font: 14px Arial, sans-serif; color: #172033; margin: 0; }
+    .page-2 { page-break-before: always; break-before: page; }
+    .brand { font-weight: bold; color: #914008; }
+    h1 { font-size: 26px; margin: 10px 0 6px; }
+    .identifier { margin: 0 0 20px; color: #475569; }
+    table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    tr { page-break-inside: avoid; }
+    th, td { border-bottom: 1px solid #cbd5e1; padding: 12px 6px; text-align: left; overflow-wrap: break-word; word-wrap: break-word; }
+    th { width: 43%; } td { vertical-align: top; }
+    .footer { color: #475569; margin-top: 26px; }
+    </style></head><body>${requested}${transferred}</body></html>`;
 }
 
 function parseRequest_(event) {
@@ -1174,6 +1325,10 @@ function whatsAppLinks_(order) {
     "",
     `*Solicitud:* ${order.id}`,
     `*Envías:* ${money_(order.originAmount, order.originCurrency)} (${order.originCountry})`,
+    ...(order.commissionPercent > 0 ? [
+      `*Comisión:* ${money_(order.commissionAmount, order.originCurrency)}`,
+      `*Total a depositar:* ${money_(order.totalDue, order.originCurrency)}`
+    ] : []),
     `*Tasa del día:* ${rateText_(order)}`,
     `*Recibe:* ${money_(order.destinationAmount, order.destinationCurrency)} (${order.destinationCountry})`,
     `*Banco origen:* ${order.originBank}`,
@@ -1184,8 +1339,9 @@ function whatsAppLinks_(order) {
     `• *Banco:* ${order.recipientBank}`,
     `• *Cuenta:* ${order.accountType} - ${order.accountNumber}`
   ].join("\n");
+  const finalAmount = validFinalAmount_(order) ? ` por *${money_(order.finalAmount, order.destinationCurrency)}*` : "";
   const last = [
-    `¡Hola ${order.senderName}! ✅ Tu transferencia *${order.id}* por *${money_(order.destinationAmount, order.destinationCurrency)}* ya fue enviada con éxito a la cuenta de *${order.recipientName}* (${order.recipientBank}).`,
+    `¡Hola ${order.senderName}! ✅ Tu transferencia *${order.id}*${finalAmount} ya fue enviada con éxito a la cuenta de *${order.recipientName}* (${order.recipientBank}).`,
     "",
     `Puedes ver el estado completado en tu enlace de seguimiento: ${trackingUrl_(order.id)}`,
     "",
@@ -1207,7 +1363,7 @@ function linkFromColumn_(sheet, index, column) {
 }
 
 function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
-  const completed = order.status === STATUSES[2];
+  const completed = order.status === STATUSES[2] && (!note.requireFinalAmount || voucherReady_(order, note));
   const pendingReceived = (note.requestKey || retryExisting) && !note.operatorReceived;
   const pendingReceipt = note.receiptUrl && !note.operatorReceipt;
   const pendingCompleted = completed && !note.operatorCompleted;
@@ -1285,6 +1441,10 @@ function emailOperatorReceived_(order, link, operator, depositAccount) {
     ]],
     ["Transferencia", [
       ["Envía", `${sent} (${order.originCountry})`], ["Tasa del día", rateText_(order)],
+      ...(order.commissionPercent > 0 ? [
+        ["Comisión", money_(order.commissionAmount, order.originCurrency)],
+        ["Total a depositar", money_(order.totalDue, order.originCurrency)]
+      ] : []),
       ["Recibe", `${money_(order.destinationAmount, order.destinationCurrency)} (${order.destinationCountry})`],
       ["Medio de pago", order.originBank], ["Titular del medio de pago", order.payerName],
       ["Correo del medio de pago", order.payerEmail], ["Referencia", order.reference],
@@ -1304,7 +1464,9 @@ function emailClientCompleted_(order) {
   const subject = `¡Tu transferencia ${order.id} ya está lista! ✅`;
   const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino.`;
   const sections = [["Datos del envío", [
-    ["Solicitud", order.id], ["Monto transferido", money_(order.destinationAmount, order.destinationCurrency)],
+    ["Solicitud", order.id],
+    validFinalAmount_(order) ? ["Monto transferido", money_(order.finalAmount, order.destinationCurrency)] :
+      ["Monto cotizado", money_(order.destinationAmount, order.destinationCurrency)],
     ["Banco de destino", order.recipientBank], ["Titular", order.recipientName]
   ]]];
   sendEmail_(order.senderEmail, subject, "Transferencia completada", intro, sections,

@@ -283,6 +283,11 @@ select option { background: var(--picker-bg); color: var(--text-primary); }
 
 .calculator { display: grid; overflow: hidden; padding: 0; }
 .calculator-side { border: 0; border-radius: 0; box-shadow: none; padding: 0.9rem 1rem 0.8rem; }
+.quote-payment { margin: 0.7rem 0 0; padding: 0.65rem 0.85rem; font-size: 0.875rem; }
+.quote-payment > div { display: flex; justify-content: space-between; align-items: baseline; gap: 0.55rem; }
+.quote-payment > div + div { margin-top: 0.35rem; padding-top: 0.35rem; border-top: 1px solid var(--glass-border); }
+.quote-payment dd { margin: 0; color: var(--amber-gold); font-weight: 700; text-align: end; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.voucher-button { width: 100%; margin-top: 0.65rem; }
 .calculator-row { gap: 0.5rem; margin-top: 0.3rem; }
 input.amount-input, .receive-amount {
   flex: 1;

@@ -27,6 +27,16 @@ El estándar visual está documentado en [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
 ## 3. Publica la web en GitHub Pages
 
+### Publica desde VS Code
+
+1. Guarda tus cambios en los archivos de la web.
+2. En VS Code, abre **Terminal → Ejecutar tarea** y elige **Publicar web en GitHub Pages**. La tarea prepara los archivos del proyecto, crea el commit con un mensaje automático y lo envía a `main`. GitHub Pages procesa la publicación después del envío.
+3. Para comprobar qué archivos entrarían y validar la conexión con GitHub, ejecuta **Revisar publicación web**. Esa tarea hace un envío de prueba sin crear commits ni publicar.
+
+La tarea incluye los archivos de la web, `assets/` y el código y documentación de producción indicados en el script. `ai-sandbox/` queda en local. Los cambios de `Code.gs` se guardan como código fuente en GitHub y la implementación web de Google se actualiza desde Apps Script. [Tareas de VS Code](https://code.visualstudio.com/docs/debugtest/tasks) · [Publicación desde una rama](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
+### Publicación desde GitHub
+
 1. [app.js](app.js) ya contiene la URL **/exec** de este proyecto en `CONFIG.GOOGLE_SCRIPT_URL`. Si creas otra implementación, actualiza ese valor.
 2. Abre el repositorio y sube `index.html`, `styles.css` y `app.js` a la raíz de `main`. Desde GitHub puedes usar **Add file → Upload files**. Puedes guardar también `Code.gs` y `README.md` como código fuente y documentación. [Repositorio Transferencias Express](https://github.com/Diego-Poblete/transferenciaswebmobile)
 3. En **Settings → Pages**, selecciona **Deploy from a branch**, elige **main** y **/ (root)**, y guarda. [Configuración de GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
@@ -127,6 +137,15 @@ Para reinstalar el refresco diario, abre **Extensiones → Apps Script** desde l
 ### Recarga y borrador de una solicitud
 
 Al recargar la misma pestaña, el formulario recupera el paso y los datos ingresados desde el almacenamiento de esa sesión. Si ya se intentó registrar, el botón **Verificar registro** conserva el mismo código y la misma clave. La tasa se valida antes de continuar. El borrador de la sesión se borra al confirmar el registro o empezar una solicitud nueva. [Almacenamiento de sesión del navegador](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage)
+
+## Comisión y voucher de transferencia
+
+1. Guarda el nuevo `Code.gs` y ejecuta **instalarTriggers** desde Apps Script en la planilla. Se prepara una fila `COMISION` en **Configuracion** y otra en **Configuracion_Pruebas**. En **Solicitudes** aparecen las columnas de comisión, total y envío final.
+2. Publica una versión nueva de la implementación de Apps Script y actualiza los archivos de la web. Deja desmarcada la comisión operativa hasta comprobar la cotización con la nueva versión.
+3. En la fila `COMISION`, ingresa el porcentaje en **Valor**, por ejemplo `2` para cobrar 2 %. Marca **Activa** para sumar la comisión al monto solicitado. Al desmarcarla, las solicitudes nuevas quedan sin comisión. La comisión se aplica a todas las transferencias y las reglas de cuenta de pago evalúan el total que se depositará.
+4. El cliente ve el monto solicitado, la comisión, el total a depositar y el monto cotizado a recibir. Por ejemplo, al solicitar **100.000 CLP** con 2 % de comisión se convierten **100.000 CLP** y se depositan **102.000 CLP**. Cada solicitud guarda el cálculo aceptado.
+5. Después de efectuar el envío, el operador escribe **Monto final transferido** en la moneda de destino. También puede anotar la **Referencia de envío**. Selecciona **3 - Transferencia OK** para cerrar. En solicitudes nuevas, el cierre requiere un monto final válido.
+6. Desde el enlace original, el cliente puede descargar un solo PDF. La primera página muestra lo solicitado y la segunda, lo transferido. Para solicitudes anteriores que tengan enlace original, el botón queda disponible cuando hay un monto final registrado y se cumplieron las etapas de pago y envío.
 
 ## Revisa una pantalla directamente
 

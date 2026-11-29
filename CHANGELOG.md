@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.29.3 · Web y 2026.11.29.2 · API
+
+- Comisión configurable en Sheets. La casilla **Activa** decide si se suma al total a depositar. El cliente ve el desglose y revisa los cambios antes de registrar.
+- El operador registra el monto final transferido. El enlace original permite descargar un PDF con la solicitud y la transferencia confirmada en dos páginas.
+
 ## 2026.11.29.2 · Web
 
 - El formulario recupera el borrador y el paso actual al recargar la misma pestaña.

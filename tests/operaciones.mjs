@@ -129,5 +129,79 @@ new vm.Script(backend + `
   assert.equal(post(diagnostic).recorded, false);
   assert.equal(events.length, 1);
   assert.equal(events[0].slice(1, 8).join("|"), "Web|" + webRelease + "|" + API_RELEASE + "|seguimiento|TRACKING_SLOW|3100|NUEVO");
+
+  const feeRows = [SETTINGS_HEADERS, ["COMISION", "TODOS", "", 2, ""]];
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet(feeRows));
+  assert.equal(readOperationalSettings_(book).commissionPercent, 0);
+  feeRows[1][4] = "OK";
+  const percent = readOperationalSettings_(book).commissionPercent;
+  assert.equal(percent, 2);
+  const order = {
+    id: "TRF-20261128-2026", status: STATUSES[2], date: new Date("2026-11-28T12:00:00Z"),
+    originAmount: 100000, originCurrency: "CLP", destinationCurrency: "VES", destinationCountry: "Venezuela",
+    finalAmount: 98000, senderName: "Remitente de prueba <demo>", recipientName: "Destinatario de prueba",
+    recipientBank: "Banco de prueba", originBank: "Transferencia bancaria", finalReference: "ENV-DEMO-45",
+    recipientDocument: "DOC-PRIVADO", accountNumber: "000010001"
+  };
+  const usd = priceOrder_(order, { rate: 1, commissionPercent: percent, usdRate: 0.001 });
+  assert.equal(usd, 102);
+  assert.equal(order.originAmount, 100000);
+  assert.equal(order.totalDue, 102000);
+  assert.equal(order.commissionAmount, 2000);
+  assert.equal(order.destinationAmount, 100000);
+  const token = "a".repeat(32);
+  Utilities.DigestAlgorithm = { SHA_256: "sha" };
+  Utilities.computeDigest = (_, value) => [value === token ? 1 : 2];
+  const note = {
+    requireFinalAmount: true, receiptTokenHash: receiptTokenHash_(token),
+    paymentConfirmedAt: "2026-11-28T12:01:00Z", completedAt: "2026-11-28T12:10:00Z"
+  };
+  assert.equal(publicOrder_(order, note).voucherDisponible, undefined);
+  assert.equal(publicOrder_(order, note, true).montoFinal, 98000);
+  assert.equal(publicOrder_({ ...order, finalAmount: "" }, note, true).status, STATUSES[1]);
+  findRow_ = () => 2;
+  readNote_ = () => note;
+  readOrder_ = () => order;
+  let voucherHtml = "";
+  Utilities.newBlob = (html, mime) => {
+    assert.equal(mime, "text/html");
+    voucherHtml = html;
+    return { getAs: (type) => ({ getBytes: () => type === "application/pdf" ? [37, 80, 68, 70, 45] : [] }) };
+  };
+  Utilities.base64Encode = (bytes) => bytes.join(",");
+  const download = { action: "downloadVoucher", id: order.id };
+  assert.equal(post(download).code, "INVALID_VOUCHER_LINK");
+  assert.equal(post({ ...download, receiptToken: "b".repeat(32) }).code, "INVALID_VOUCHER_LINK");
+  const pdf = post({ ...download, receiptToken: token });
+  assert.equal(pdf.ok, true);
+  assert.equal(pdf.fileName, "Voucher-" + order.id + ".pdf");
+  assert.equal(pdf.data, "37,80,68,70,45");
+  assert.ok(voucherHtml.includes("100.000,00 VES") && voucherHtml.includes("98.000,00 VES"));
+  assert.ok(voucherHtml.includes("&lt;demo&gt;") && !voucherHtml.includes(order.recipientDocument) && !voucherHtml.includes(order.accountNumber));
+  assert.ok(voucherHtml.includes("page-break-before: always"));
+
+  const settlementEvents = [];
+  const closingSheet = {
+    getName: () => CONFIG.SHEET_NAME, getParent: () => book, getLastRow: () => 2,
+    getRange: (row, col) => ({
+      setValue: (value) => settlementEvents.push([col, value]),
+      setFormula: (formula) => settlementEvents.push([col, decodeURIComponent(formula)])
+    })
+  };
+  const closing = { range: { getColumn: () => 3, getLastColumn: () => 3, getRow: () => 2, getLastRow: () => 2, getSheet: () => closingSheet } };
+  withLock_ = (action) => action();
+  saveNote_ = () => settlementEvents.push(["note"]);
+  sendPendingEmails_ = () => settlementEvents.push(["mail"]);
+  order.senderPhone = "+56900000000";
+  order.finalAmount = "";
+  delete note.completedAt;
+  onEditInstallable(closing);
+  assert.equal(JSON.stringify(settlementEvents), JSON.stringify([[COLUMN.STATUS, STATUSES[1]]]));
+  order.finalAmount = 98000;
+  onEditInstallable(closing);
+  assert.ok(note.completedAt);
+  assert.equal(settlementEvents[2][0], COLUMN.FINAL_WHATSAPP);
+  assert.ok(settlementEvents[2][1].includes("98.000,00 VES"));
+  assert.equal(settlementEvents[3][0], "mail");
 `, { filename: "Code.gs" }).runInContext(context);
 console.log("Versión, pruebas de solicitud, salud, privacidad y deduplicación correctas.");

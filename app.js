@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.29.2";
+const WEB_RELEASE = "2026.11.29.3";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -158,6 +158,7 @@ let draftPaymentMethod = "";
 let restoringReview = false;
 let trackingId = "";
 let trackingRequest = null;
+let voucherRequest = null;
 let trackingReceiptToken = "";
 let receiptRequest = null;
 let receiptFormat = 1;
@@ -174,7 +175,7 @@ let completedStages = 0;
 let nodeDetailTrigger = null;
 let celebrationTimer = 0;
 let checkSvgTemplate = parseCheckSvg(FALLBACK_CHECK);
-let siteSettings = { paymentMethods: {}, manualRates: {}, rateSources: {} };
+let siteSettings = { paymentMethods: {}, manualRates: {}, rateSources: {}, commissionPercent: 0 };
 let suggestedPhoneCountry = previewMode ? "CL" : "US";
 let phonePrefixEdited = false;
 let settingsUntil = 0;
@@ -219,6 +220,7 @@ function readTestPreview() {
     ? { id: ruleId, basis, min, max, priority } : null;
   return {
     code, origin, destination, amount, receive, usd, outcome, environment, rule,
+    commissionPercent: number("comision", 100) ?? 0,
     method: known(TEST_METHODS, method) ? method : "",
     reason: environment === "DEMO" && outcome === "INVALID_REQUEST" && known(TEST_VALIDATION, reason) ? reason : "",
     status: ["OK", "REVISAR", "OBSERVAR"].includes(status) ? status : "OBSERVAR",
@@ -335,10 +337,14 @@ function previewRecord() {
     bank: testPreview.method ? `${TEST_METHODS[testPreview.method]} (ficticio)` : PREVIEW_ACCOUNT.bank,
     accountNumber: `FICTICIO-${accountId}`
   } : PREVIEW_ACCOUNT;
+  const origin = testPreview?.origin ?? "CLP";
+  const amount = testPreview?.amount ?? 300000;
+  const commissionPercent = previewCommission();
   return {
     ok: true, id: PREVIEW_ID, status: STAGES[stage].status,
-    montoOrigen: testPreview?.amount ?? 300000, monedaOrigen: testPreview?.origin ?? "CLP",
+    montoOrigen: amount, monedaOrigen: origin, totalDepositar: paymentTotals(amount, origin, commissionPercent).total,
     montoDestino: testPreview?.receive ?? 250000, monedaDestino: testPreview?.destination ?? "VES",
+    ...(stage === STAGES.length - 1 ? { voucherDisponible: true, montoFinal: testPreview?.receive ?? 249500 } : {}),
     comprobanteHabilitado: true, comprobanteFormato: 2,
     comprobanteRecibido: previewScreen === "comprobante-recibido" || stage > 0,
     depositAccount: showAccount ? account : null,
@@ -547,7 +553,7 @@ async function getSiteSettings() {
       if (result?.ok && result.paymentMethods && result.manualRates) {
         siteSettings = {
           paymentMethods: result.paymentMethods, manualRates: result.manualRates,
-          rateSources: result.rateSources || {}
+          rateSources: result.rateSources || {}, commissionPercent: result.commissionPercent ?? 0
         };
       } else {
         reportDiagnostic("CONFIG_ERROR", "cotizacion");
@@ -708,6 +714,22 @@ function updateRateCredit(source, origin, destination) {
   }
 }
 
+function validCommission(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function previewCommission() {
+  if (testPreview) return testPreview.commissionPercent;
+  const configured = pageParams.get("comision");
+  const parsed = Number(configured);
+  return configured?.trim() && validCommission(parsed) ? parsed : 2;
+}
+
+function paymentTotals(amount, currency, percent) {
+  const fee = roundCurrency(amount * percent / 100, currency);
+  return { fee, total: roundCurrency(amount + fee, currency) };
+}
+
 function updateCalculator() {
   const origin = COUNTRIES[originSelect.value].currency;
   const destination = COUNTRIES[destinationSelect.value].currency;
@@ -727,6 +749,13 @@ function updateCalculator() {
   const amount = readAmount();
   const receive = current && amount > 0 ? roundCurrency(amount * current.rate, destination) : 0;
   $("receive-amount").textContent = current ? amountFormats[destination].format(receive) : "—";
+  $("quote-payment").hidden = !current || !(amount > 0);
+  if (!$("quote-payment").hidden) {
+    const { fee, total } = paymentTotals(amount, origin, current.commissionPercent);
+    $("quote-fee-percent").textContent = `(${current.commissionPercent.toLocaleString("es-CL")} %)`;
+    $("quote-fee").textContent = formatMoney(fee, origin);
+    $("quote-total").textContent = formatMoney(total, origin);
+  }
 }
 
 async function updateQuote() {
@@ -759,7 +788,8 @@ async function updateQuote() {
   }
   if (revision !== quoteRevision) return;
   if (day !== today()) return updateQuote();
-  quote = next;
+  const percent = previewMode ? previewCommission() : settings.commissionPercent;
+  quote = { ...next, commissionPercent: validCommission(percent) ? percent : 0 };
   updateCalculator();
 }
 
@@ -837,7 +867,8 @@ function validateFields(index) {
     }
     const amount = readAmount();
     const receive = roundCurrency(amount * quote.rate, quote.destination);
-    if (!(amount > 0 && amount <= CONFIG.MAX_AMOUNT && receive > 0 && receive <= CONFIG.MAX_AMOUNT)) {
+    const { total } = paymentTotals(amount, quote.origin, quote.commissionPercent);
+    if (!(amount > 0 && total <= CONFIG.MAX_AMOUNT && receive > 0 && receive <= CONFIG.MAX_AMOUNT)) {
       showWizardMessage("Ingresa un monto válido para ambas monedas.", amountInput);
       return false;
     }
@@ -931,13 +962,16 @@ function openReview() {
   if (!quote) return;
   const value = (id) => $(id).value.trim();
   const amount = readAmount();
+  const { fee, total } = paymentTotals(amount, quote.origin, quote.commissionPercent);
   const sections = [
     ["Tus datos personales", [
       ["Nombre", value("sender-name")], ["Nacionalidad", value("sender-nationality")], ["Documento", value("sender-document")],
       ["Correo", value("sender-email")], ["WhatsApp", readPhone()]
     ]],
     ["Transferencia y pago", [
-      ["Envías", formatMoney(amount, quote.origin)],
+      ["Monto solicitado", formatMoney(amount, quote.origin)],
+      ["Comisión", formatMoney(fee, quote.origin)],
+      ["Total a depositar", formatMoney(total, quote.origin)],
       ["Recibe", formatMoney(roundCurrency(amount * quote.rate, quote.destination), quote.destination)],
       ["Medio de pago", value("origin-bank")], ["Titular del pago", value("payer-name")], ["Correo del pago", value("payer-email")],
       ["Referencia", value("reference")]
@@ -1008,6 +1042,7 @@ function buildAttempt(day) {
 function buildPayload(attempt, usdRate) {
   const value = (id) => $(id).value.trim();
   const amount = readAmount();
+  const { total } = paymentTotals(amount, quote.origin, quote.commissionPercent);
   const ve = destinationSelect.value === "VE";
   const accountType = selectedAccountType();
   return {
@@ -1021,8 +1056,9 @@ function buildPayload(attempt, usdRate) {
     originCountry: originSelect.value,
     destinationCountry: destinationSelect.value,
     originAmount: amount,
-    montoUsdEquiv: roundCurrency(amount * usdRate, "USD"),
+    montoUsdEquiv: roundCurrency(total * usdRate, "USD"),
     rate: quote.rate,
+    commissionPercent: quote.commissionPercent,
     quoteDay: quote.day,
     originBank: value("origin-bank"),
     payerName: value("payer-name"),
@@ -1056,6 +1092,11 @@ function showQuoteReview(message) {
   acceptedQuote = null;
   showStep(1);
   showWizardMessage(message);
+}
+
+function sameQuote(current, accepted) {
+  return Boolean(current && accepted && current.origin === accepted.origin && current.destination === accepted.destination &&
+    current.day === accepted.day && current.rate === accepted.rate && current.commissionPercent === (accepted.commissionPercent ?? 0));
 }
 
 function confirmedRegistration(result, attempt) {
@@ -1129,8 +1170,8 @@ async function registerTransfer() {
     let verifyFirst = Boolean(pendingAttempt);
     if (!pendingAttempt) {
       await updateQuote();
-      if (!acceptedQuote || quote.day !== acceptedQuote.day || quote.rate !== acceptedQuote.rate) {
-        showQuoteReview("La tasa cambió. Revisa el monto actualizado antes de continuar.");
+      if (!sameQuote(quote, acceptedQuote)) {
+        showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
         return;
       }
       const usdRate = quote.origin === "USD" ? 1 : (await getRates(quote.origin, quote.day)).rates.USD;
@@ -1159,17 +1200,18 @@ async function registerTransfer() {
       }
       if (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote)) {
         pendingAttempt = null;
-        const updated = result.quote;
+        const updated = { ...result.quote, commissionPercent: result.quote.commissionPercent ?? 0 };
         const pair = `${updated.origin}:${updated.destination}`;
         if (updated.source === "manual") siteSettings.manualRates[pair] = updated.rate;
         else delete siteSettings.manualRates[pair];
         if (updated.source === "manual" && updated.provider === "binance-p2p") siteSettings.rateSources[pair] = updated.provider;
         else delete siteSettings.rateSources[pair];
+        siteSettings.commissionPercent = updated.commissionPercent;
         serverQuotes.set(pair, updated);
         settingsUntil = 0;
         quote = updated;
         updateCalculator();
-        showQuoteReview("La tasa cambió. Revisa el monto actualizado antes de continuar.");
+        showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
         return;
       }
       if (result?.code === "INVALID_REQUEST") {
@@ -1197,6 +1239,7 @@ async function registerTransfer() {
 function validServerQuote(value) {
   return value && currencyByCode[value.origin] && currencyByCode[value.destination] &&
     /^\d{4}-\d{2}-\d{2}$/.test(value.day) && Number.isFinite(value.rate) && value.rate > 0 &&
+    (value.commissionPercent === undefined || validCommission(value.commissionPercent)) &&
     ["live", "fallback", "local", "manual"].includes(value.source);
 }
 
@@ -1400,13 +1443,20 @@ function renderTimeline(completed, receiptReceived, replayChecks) {
 
 function renderTracking(result, replayChecks = false) {
   const completed = stageIndex(result.status) + 1;
-  $("tracking-origin").textContent = formatMoney(result.montoOrigen, result.monedaOrigen);
-  $("tracking-destination").textContent = formatMoney(result.montoDestino, result.monedaDestino);
+  const hasFee = Number.isFinite(result.totalDepositar) && result.totalDepositar > result.montoOrigen;
+  const finalAmount = completed === STAGES.length && Number.isFinite(result.montoFinal) && result.montoFinal > 0;
+  $("tracking-origin-label").textContent = hasFee ? "Total con comisión" : "Monto enviado";
+  $("tracking-origin").textContent = formatMoney(hasFee ? result.totalDepositar : result.montoOrigen, result.monedaOrigen);
+  $("tracking-destination-label").textContent = finalAmount ? "Monto transferido" : "Monto a recibir";
+  $("tracking-destination").textContent = formatMoney(finalAmount ? result.montoFinal : result.montoDestino, result.monedaDestino);
   $("tracking-amounts").hidden = false;
   $("tracking-details").hidden = false;
   renderTimeline(completed, result.comprobanteRecibido, replayChecks);
   renderPayment(result, completed);
   renderDeposit(result, completed);
+  $("download-voucher").hidden = completed !== STAGES.length || result.voucherDisponible !== true ||
+    (!trackingReceiptToken && !previewMode);
+  if ($("download-voucher").hidden) showVoucherMessage("");
   $("copy-link").disabled = false;
   $("contact").hidden = false;
   $("save-tracking").hidden = previewMode;
@@ -1444,7 +1494,8 @@ function renderDeposit(result, completed) {
     return;
   }
 
-  const exactAmount = formatMoney(result.montoOrigen, result.monedaOrigen);
+  const total = Number.isFinite(result.totalDepositar) && result.totalDepositar >= result.montoOrigen ? result.totalDepositar : result.montoOrigen;
+  const exactAmount = formatMoney(total, result.monedaOrigen);
   const fields = [
     ["Banco / Plataforma", account.bank, false],
     ["Tipo de cuenta", account.accountType, false],
@@ -1490,7 +1541,7 @@ function renderDeposit(result, completed) {
     ...fields.map(([label, value]) => `${label}: ${value}`)
   ];
   if (account.instructions) lines.push(`Instrucciones: ${account.instructions}`);
-  depositCopy = { amount: String(result.montoOrigen), all: lines.join("\n") };
+  depositCopy = { amount: String(total), all: lines.join("\n") };
   $("deposit-card").hidden = false;
 }
 
@@ -1622,12 +1673,69 @@ function updateOperatorLinks(phone) {
   $("receipt-whatsapp").href = previewMode ? "#preview-controls" : `https://wa.me/${digits}?text=${encodeURIComponent(receiptMessage)}`;
 }
 
+function showVoucherMessage(message) {
+  $("voucher-message").textContent = message;
+  $("voucher-message").hidden = !message;
+}
+
+function cancelVoucherDownload() {
+  voucherRequest?.abort();
+  voucherRequest = null;
+  $("download-voucher").disabled = false;
+  showVoucherMessage("");
+}
+
+async function downloadVoucher() {
+  const button = $("download-voucher");
+  if (button.hidden || voucherRequest) return;
+  if (previewMode) {
+    showVoucherMessage("En una solicitud real, se descarga un PDF con la solicitud y el envío confirmado.");
+    return;
+  }
+  const id = trackingId;
+  if (!trackingReceiptToken || !ID_PATTERN.test(id)) return;
+  const controller = new AbortController();
+  voucherRequest = controller;
+  button.disabled = true;
+  showVoucherMessage("Preparando el PDF del voucher…");
+  try {
+    const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
+      method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, credentials: "omit", redirect: "follow",
+      body: JSON.stringify({ action: "downloadVoucher", id, receiptToken: trackingReceiptToken })
+    }, 30000, controller);
+    if (voucherRequest !== controller) return;
+    if (result?.ok !== true || result.id !== id || typeof result.data !== "string" ||
+        !result.data.startsWith("JVBERi0") || result.data.length > 4 * 1024 * 1024) {
+      showVoucherMessage(result?.error || "No pudimos preparar el voucher. Vuelve a intentarlo.");
+      return;
+    }
+    const bytes = Uint8Array.from(atob(result.data), (char) => char.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Voucher-${id}.pdf`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showVoucherMessage("Voucher listo. Revisa las descargas del navegador.");
+  } catch {
+    if (voucherRequest === controller) showVoucherMessage("No pudimos descargar el voucher. Vuelve a intentarlo.");
+  } finally {
+    if (voucherRequest === controller) {
+      voucherRequest = null;
+      button.disabled = false;
+    }
+  }
+}
+
 function openTracking(id, record = null, receiptToken = "") {
   trackingRequest?.abort();
   trackingRequest = null;
   resetReceiptForm();
   resetDeposit();
   resetTrackingTimeline();
+  cancelVoucherDownload();
   if (trackingId !== id) trackedStatus = "";
   trackingId = id;
   trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
@@ -1635,6 +1743,7 @@ function openTracking(id, record = null, receiptToken = "") {
   $("tracking").hidden = false;
   $("tracking-amounts").hidden = true;
   $("tracking-details").hidden = true;
+  $("download-voucher").hidden = true;
   $("contact").hidden = true;
   $("save-tracking").hidden = true;
   $("saved-tracking").hidden = true;
@@ -1890,9 +1999,8 @@ async function restoreDraftReview(reopen) {
     restoringReview = false;
   }
   if (wizard.hidden || step !== 2 || pendingAttempt) return;
-  if (!quote || quote.origin !== acceptedQuote?.origin || quote.destination !== acceptedQuote?.destination ||
-      quote.day !== acceptedQuote?.day || quote.rate !== acceptedQuote?.rate) {
-    showQuoteReview("La tasa se actualizó. Revisa el monto antes de continuar.");
+  if (!sameQuote(quote, acceptedQuote)) {
+    showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
     return;
   }
   if (!$("origin-bank").value) {
@@ -1910,6 +2018,7 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
   const resumeFromTracking = !previewMode && !reset && wizard.hidden && !formStarted;
   trackingRequest?.abort();
   trackingRequest = null;
+  cancelVoucherDownload();
   resetReceiptForm();
   resetDeposit();
   resetTrackingTimeline();
@@ -2090,6 +2199,7 @@ $("home-link").addEventListener("click", (event) => {
 $("refresh").addEventListener("click", () => void refreshTracking(true));
 $("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
+$("download-voucher").addEventListener("click", () => void downloadVoucher());
 $("save-tracking").addEventListener("click", rememberTracking);
 $("forget-tracking").addEventListener("click", () => {
   try { localStorage.removeItem(LAST_TRACKING_KEY); } catch { /* Almacenamiento no disponible. */ }

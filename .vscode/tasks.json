@@ -1,0 +1,23 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Publicar web en GitHub Pages",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": ["./scripts/publicar-web.sh"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Revisar publicación web",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": ["./scripts/publicar-web.sh", "--check"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    }
+  ]
+}
