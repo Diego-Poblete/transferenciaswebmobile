@@ -81,11 +81,13 @@ Prueba con datos ficticios de remitente y una regla configurada por el operador,
 - Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
 - Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
 
-### Usar una referencia de Binance P2P
+### Tasas de referencia de Binance P2P
 
-1. Para `CLP → VES`, consulta el precio de compra de 1 USDT con CLP y el precio de venta de 1 USDT por VES. Para obtener una referencia de remesa en VES por CLP, divide el segundo precio por el primero. Contrasta ambos precios con anuncios que admitan el importe y los medios que efectivamente acepta la operación. [Consultas públicas de Binance P2P](https://www.binance.com/en-PH/skills/detail/binance/p2p)
-2. En **Configuracion**, edita la fila `TASA | CLP | VES | valor numérico | SI`. Si el par tiene una fila, actualiza su valor. Apps Script aplica esa tasa manual al par indicado. Revisa la calculadora antes de registrar y repite el cálculo para cualquier sentido inverso que quieras habilitar.
-3. Actualiza el valor cuando cambie tu tasa aprobada. Pon **Activa** en **NO** para volver al proveedor predeterminado. Esta configuración fija la cotización del par. Las reglas de cuentas basadas en `USD_EQUIV` siguen su propio cálculo de equivalencia.
+La tasa usa el promedio de compra y venta de 1 USDT en cada moneda. Por ejemplo, para `CLP → VES`, divide la referencia en VES por la referencia en CLP. Este cálculo aplica la misma base a los dos sentidos del par. El importe y el medio de pago de la solicitud se usan para las reglas de cuentas. Binance publica también anuncios individuales con medios y límites propios. [Consultas públicas de Binance P2P](https://www.binance.com/en-PH/skills/detail/binance/p2p)
+
+En **Configuracion**, las filas **TASA** activas con la nota **Binance P2P · USDT** en **Valor** contienen las referencias. La nota indica la fecha y hora de consulta. La calculadora y el registro usan los mismos valores. Las reglas de cuentas basadas en `USD_EQUIV` mantienen su cálculo de equivalencia. Para volver al proveedor predeterminado en un par, pon su fila **Activa** en **NO**.
+
+Para programar la actualización diaria, abre **Extensiones → Apps Script** desde la planilla. Crea el archivo **TasasBinance**, pega [TasasBinance.gs](TasasBinance.gs), guarda y ejecuta **instalarActualizacionBinance** una vez. Comprueba que cambie la fecha de las notas y que aparezca el activador **actualizarTasasBinance**, cuya ventana diaria es de 08:00 a 09:00 de Santiago. La web app existente lee los valores de la hoja. Puedes ejecutar **actualizarTasasBinance** para refrescarlos al momento. Si falla la lectura o la validación de Binance, se conserva la última referencia. [Activadores de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
 
 ## Revisa una pantalla directamente
 
