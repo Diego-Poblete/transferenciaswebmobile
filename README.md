@@ -81,13 +81,52 @@ Prueba con datos ficticios de remitente y una regla configurada por el operador,
 - Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
 - Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
 
-### Tasas de referencia de Binance P2P
+### Guía de tasas para operadores
 
-La tasa usa el promedio de compra y venta de 1 USDT en cada moneda. Por ejemplo, para `CLP → VES`, divide la referencia en VES por la referencia en CLP. Este cálculo aplica la misma base a los dos sentidos del par. El importe y el medio de pago de la solicitud se usan para las reglas de cuentas. Binance publica también anuncios individuales con medios y límites propios. [Consultas públicas de Binance P2P](https://www.binance.com/en-PH/skills/detail/binance/p2p)
+#### Qué significa usar Binance P2P
 
-En **Configuracion**, las filas **TASA** activas con la nota **Binance P2P · USDT** en **Valor** contienen las referencias. La nota indica la fecha y hora de consulta. La calculadora y el registro usan los mismos valores. El paso de cotización muestra los enlaces de las dos monedas a Binance P2P. Las reglas de cuentas basadas en `USD_EQUIV` mantienen su cálculo de equivalencia. Para establecer una tasa manual propia, quita la nota antes de editar **Valor**. Para volver al proveedor predeterminado en un par, pon su fila **Activa** en **NO**.
+Binance P2P es un mercado donde compradores y vendedores publican precios para intercambiar USDT por distintas monedas. Transferencias Express consulta dos precios públicos por moneda, uno de compra y otro de venta, y usa el promedio como referencia. USDT es la unidad común para comparar cuánto vale el dinero en dos países. El cliente envía la moneda de origen y el destinatario recibe la moneda de destino. [Consultas públicas de Binance P2P](https://www.binance.com/es-LA/skills/detail/binance/p2p)
 
-Para programar la actualización diaria, abre **Extensiones → Apps Script** desde la planilla. Crea el archivo **TasasBinance**, pega [TasasBinance.gs](TasasBinance.gs), guarda y ejecuta **instalarActualizacionBinance** una vez. Comprueba que cambie la fecha de las notas y que aparezca el activador **actualizarTasasBinance**, cuya ventana diaria es de 08:00 a 09:00 de Santiago. La web app existente lee los valores de la hoja. Puedes ejecutar **actualizarTasasBinance** para refrescarlos al momento. Si falla la lectura o la validación de Binance, se conserva la última referencia. [Activadores de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
+#### Cómo se calcula el monto a recibir
+
+Entre **08:00 y 09:00 de Santiago**, Apps Script consulta compra y venta para cada una de las seis monedas. Valida las doce respuestas y actualiza las referencias de los pares activos marcados como Binance en **Configuracion**. La nota de **Valor** indica a qué hora se hizo la consulta. El activador diario ya está instalado en el proyecto operativo. [Activadores de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
+
+Los siguientes números son ilustrativos.
+
+| Moneda | Comprar 1 USDT | Vender 1 USDT | Promedio por 1 USDT |
+| --- | ---: | ---: | ---: |
+| CLP | 1.000 | 1.020 | (1.000 + 1.020) ÷ 2 = **1.010 CLP** |
+| VES | 1.040 | 1.080 | (1.040 + 1.080) ÷ 2 = **1.060 VES** |
+| USD | 0,99 | 1,01 | (0,99 + 1,01) ÷ 2 = **1,00 USD** |
+
+1. Para ir de Chile a Venezuela, divide el promedio del destino por el promedio del origen. En este ejemplo, **1.060 ÷ 1.010 = 1,04950495 VES por CLP**.
+2. Multiplica el envío por la tasa. **100.000 CLP × 1,04950495 = 104.950,50 VES**, redondeado a dos decimales. Con el margen actual de 0%, se aplica la referencia calculada.
+3. Si inviertes el sentido, también se invierte la división. **1.010 ÷ 1.060 = 0,95283019 CLP por VES**. Por eso **1.060 VES ≈ 1.010 CLP** con la misma captura de precios.
+4. Si el origen es USD, el ejemplo da **1.060 ÷ 1,00 = 1.060 VES por USD**. Un envío de **100 USD** cotiza **106.000,00 VES**.
+
+Se usan ambos lados del mercado para obtener una referencia común y coherente en los dos sentidos. El precio de un anuncio puntual puede variar por banco, monto o momento de la consulta. La calculadora enlaza las páginas de Binance de ambas monedas para revisar esas referencias de mercado. El monto y el medio de pago de la solicitud también sirven para elegir la cuenta del cliente según **Cuentas_Pago**. Las reglas con `USD_EQUIV` usan su propio cálculo de equivalencia en dólares.
+
+#### Cuándo se usa cada fuente
+
+| Situación | Cálculo y etiqueta de la web |
+| --- | --- |
+| Misma moneda de origen y destino | Se aplica 1 a 1. Aparece **Transferencia local**. |
+| Fila **TASA** activa con la nota **Binance P2P · USDT** | Se usa el número guardado en **Valor**. Aparece **Referencia Binance P2P**. |
+| Fila **TASA** activa con un valor manual del negocio | Se usa el número previsto en esa fila. Aparece **Tasa de Transferencias Express**. |
+| El par carece de una fila **TASA** activa | La web consulta **ExchangeRate-API** para el par. Aparece **Tasa actualizada hoy** y el enlace al proveedor. |
+| El par carece de una fila **TASA** activa y falla ExchangeRate-API | Se usan las cifras de respaldo del proyecto. Aparece **Tasa de respaldo · estimada**. |
+
+Si ExchangeRate-API devolviera **0,90 VES por CLP**, los mismos **100.000 CLP** cotizarían **90.000,00 VES**. El proveedor ofrece referencias de cambio entre monedas y Binance ofrece referencias a partir de su mercado P2P. La fila activa del par decide qué fuente utiliza la aplicación. [ExchangeRate-API](https://www.exchangerate-api.com/docs/free)
+
+Si Binance falla durante el refresco diario, las filas activas conservan su última tasa válida. Para saber si la actualización de hoy entró, abre **Configuracion**, busca el par exacto y lee la fecha en la nota de **Valor**. Si hay que refrescarla al momento, un administrador puede ejecutar **actualizarTasasBinance** en el editor de Apps Script. Pon **Activa** en **NO** para volver a usar ExchangeRate-API en un par. Para mantener una tasa manual propia, quita la nota de Binance antes de editar **Valor** y deja una sola fila activa por par.
+
+Al registrar una solicitud, Apps Script vuelve a comprobar la tasa y calcula el monto. Si la cotización cambió mientras el cliente llenaba el formulario, la web muestra el nuevo importe para que lo revise. Las solicitudes ya registradas se consultan con la tasa y el monto guardados en **Solicitudes**.
+
+Para reinstalar el refresco diario, abre **Extensiones → Apps Script** desde la planilla. Agrega [TasasBinance.gs](TasasBinance.gs) si el proyecto todavía carece del archivo, guarda y ejecuta **instalarActualizacionBinance** una vez. Comprueba el activador **actualizarTasasBinance** en **Activadores**.
+
+### Recarga y borrador de una solicitud
+
+Al recargar la misma pestaña, el formulario recupera el paso y los datos ingresados desde el almacenamiento de esa sesión. Si ya se intentó registrar, el botón **Verificar registro** conserva el mismo código y la misma clave. La tasa se valida antes de continuar. El borrador de la sesión se borra al confirmar el registro o empezar una solicitud nueva. [Almacenamiento de sesión del navegador](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage)
 
 ## Revisa una pantalla directamente
 

@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.29.2 · Web
+
+- El formulario recupera el borrador y el paso actual al recargar la misma pestaña.
+- Si queda un registro por confirmar, **Verificar registro** conserva su código y clave. La revisión comprueba la tasa vigente antes de continuar.
+
 ## 2026.11.29.1
 
 - La web sugiere el prefijo telefónico según el país aproximado de la conexión. Usa +1 como respaldo y respeta la selección manual.

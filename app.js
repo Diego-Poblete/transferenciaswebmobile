@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.29.1";
+const WEB_RELEASE = "2026.11.29.2";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -98,6 +98,14 @@ const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
 const LAST_TRACKING_KEY = "transferencias-express:saved-tracking:v1";
 const PHONE_COUNTRY_KEY = "transferencias-express:phone-country:v1";
+const WIZARD_DRAFT_KEY = "transferencias-express:wizard-draft:v1";
+const DRAFT_FIELDS = [
+  "sender-name", "sender-document", "sender-nationality", "sender-email", "sender-phone",
+  "phone-country", "origin", "destination", "amount", "origin-bank", "payer-name", "payer-email",
+  "reference", "recipient-name", "recipient-document", "recipient-bank", "recipient-bank-ve",
+  "recipient-account", "recipient-email"
+];
+const DRAFT_ACCOUNT_GROUPS = ["account-type", "account-type-ve"];
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const RECEIPT_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 const RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
@@ -146,6 +154,8 @@ let acceptedQuote = null;
 let quoteRevision = 0;
 let submitting = false;
 let pendingAttempt = null;
+let draftPaymentMethod = "";
+let restoringReview = false;
 let trackingId = "";
 let trackingRequest = null;
 let trackingReceiptToken = "";
@@ -519,10 +529,13 @@ function updatePaymentMethods() {
   const select = $("origin-bank");
   const methods = [...new Set([...(siteSettings.paymentMethods.TODOS || [DEFAULT_PAYMENT_METHOD]),
     ...(siteSettings.paymentMethods[originSelect.value] || [])])];
-  if (Array.from(select.options).slice(1).map((option) => option.value).join("\n") === methods.join("\n")) return;
-  const selected = select.value;
-  select.replaceChildren(new Option("Selecciona tu medio de pago", ""), ...methods.map((method) => new Option(method, method)));
-  select.value = methods.includes(selected) ? selected : "";
+  const selected = select.value || draftPaymentMethod;
+  if (Array.from(select.options).slice(1).map((option) => option.value).join("\n") !== methods.join("\n")) {
+    select.replaceChildren(new Option("Selecciona tu medio de pago", ""), ...methods.map((method) => new Option(method, method)));
+  }
+  const available = methods.includes(selected) ? selected : "";
+  if (select.value !== available) select.value = available;
+  if (select.value || Object.prototype.hasOwnProperty.call(siteSettings.paymentMethods, "TODOS")) draftPaymentMethod = "";
 }
 
 async function getSiteSettings() {
@@ -751,7 +764,7 @@ async function updateQuote() {
 }
 
 function refreshVisibleQuote() {
-  if (!wizard.hidden && step > 0 && !submitting) void updateQuote();
+  if (!wizard.hidden && step > 0 && !submitting && !restoringReview) void updateQuote();
 }
 
 function emailIsValid(input) {
@@ -900,7 +913,10 @@ function showStep(index, focus = true) {
   if (focus) focusHeading(heading);
   if (!wizard.hidden && focus) {
     if (previewMode) setPreviewScreen(WIZARD_VIEWS[step]);
-    else trackView(WIZARD_VIEWS[step], heading.textContent);
+    else {
+      trackView(WIZARD_VIEWS[step], heading.textContent);
+      saveWizardDraft();
+    }
   }
   if (step === 1) void updateQuote();
   if (step === 2) updateAccountField();
@@ -965,7 +981,10 @@ function openReview() {
   dialog.showModal();
   $("review-title").focus();
   if (previewMode) setPreviewScreen("revision");
-  else trackView("revision", $("review-title").textContent);
+  else {
+    trackView("revision", $("review-title").textContent);
+    saveWizardDraft();
+  }
 }
 
 function isConfigured() {
@@ -1123,6 +1142,7 @@ async function registerTransfer() {
       trackEvent("form_submit", { form_id: "wizard" });
     }
     for (let retry = 0; retry < 5; retry += 1) {
+      saveWizardDraft();
       const result = await submitRegistration(pendingAttempt, verifyFirst);
       if (confirmedRegistration(result, pendingAttempt)) {
         if (performance.now() - started >= 4000) reportDiagnostic("REGISTER_SLOW", "revision", performance.now() - started);
@@ -1154,6 +1174,7 @@ async function registerTransfer() {
       }
       if (result?.code === "INVALID_REQUEST") {
         pendingAttempt = null;
+        if (!quote) void updateQuote();
         showWizardMessage(result.error || "Revisa los datos e intenta nuevamente.");
         return;
       }
@@ -1169,6 +1190,7 @@ async function registerTransfer() {
       : "No pudimos preparar el registro. Revisa la conexión y vuelve a intentarlo. Código REGISTER_ERROR.");
   } finally {
     setSubmitting(false);
+    saveWizardDraft();
   }
 }
 
@@ -1768,12 +1790,14 @@ function rememberTracking() {
 }
 
 function resetWizard() {
+  clearWizardDraft();
   wizard.reset();
   originSelect.value = "CL";
   destinationSelect.value = "VE";
   phonePrefixEdited = false;
   phoneCountrySelect.value = suggestedPhoneCountry;
   pendingAttempt = null;
+  draftPaymentMethod = "";
   acceptedQuote = null;
   formStarted = false;
   formSubmitted = false;
@@ -1786,7 +1810,104 @@ function resetWizard() {
   showStep(0, false);
 }
 
+function clearWizardDraft() {
+  if (previewMode) return;
+  try {
+    sessionStorage.removeItem(WIZARD_DRAFT_KEY);
+  } catch {
+    // The form also works without session storage.
+  }
+}
+
+function saveWizardDraft() {
+  if (previewMode || wizard.hidden) return;
+  const fields = Object.fromEntries(DRAFT_FIELDS.map((id) => [id, $(id).value]));
+  fields["origin-bank"] = fields["origin-bank"] || draftPaymentMethod;
+  const accounts = Object.fromEntries(DRAFT_ACCOUNT_GROUPS.map((name) =>
+    [name, wizard.querySelector(`input[name="${name}"]:checked`)?.value]));
+  if (!formStarted && !step && !pendingAttempt &&
+      !DRAFT_FIELDS.some((id) => $(id).tagName === "INPUT" && fields[id])) return;
+  try {
+    sessionStorage.setItem(WIZARD_DRAFT_KEY, JSON.stringify({
+      step, fields, accounts, acceptedQuote, pendingAttempt, formSubmitted, phonePrefixEdited,
+      reviewOpen: $("review-dialog").open
+    }));
+  } catch {
+    // A blocked storage area must not interrupt an application.
+  }
+}
+
+function restoreWizardDraft() {
+  let draft;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(WIZARD_DRAFT_KEY));
+  } catch {
+    clearWizardDraft();
+    return;
+  }
+  if (!draft?.fields || !Number.isInteger(draft.step) || draft.step < 0 || draft.step >= panels.length) return;
+  for (const id of DRAFT_FIELDS) {
+    const field = $(id);
+    const value = draft.fields[id];
+    if (typeof value !== "string") continue;
+    if (id === "origin-bank") draftPaymentMethod = value.slice(0, 120);
+    else if (field.tagName === "SELECT") {
+      if (Array.from(field.options).some((option) => option.value === value)) field.value = value;
+    } else if (field.maxLength < 0 || value.length <= field.maxLength) field.value = value;
+  }
+  for (const name of DRAFT_ACCOUNT_GROUPS) {
+    const match = Array.from(wizard.querySelectorAll(`input[name="${name}"]`))
+      .find((radio) => radio.value === draft.accounts?.[name]);
+    if (match) match.checked = true;
+  }
+
+  const attempt = draft.pendingAttempt;
+  if (draft.step === 2 && attempt?.formVersion === 2 && ID_PATTERN.test(attempt.id) &&
+      RECEIPT_TOKEN_PATTERN.test(attempt.requestKey) && RECEIPT_TOKEN_PATTERN.test(attempt.receiptToken)) {
+    pendingAttempt = attempt;
+  }
+  acceptedQuote = validServerQuote(draft.acceptedQuote) ? draft.acceptedQuote : null;
+  formStarted = true;
+  formSubmitted = draft.formSubmitted === true;
+  phonePrefixEdited = draft.phonePrefixEdited === true || Boolean($("sender-phone").value);
+  updateCountryLabels();
+  updateAccountField();
+  showStep(draft.step, false);
+  setSubmitting(false);
+  if (pendingAttempt) {
+    showWizardMessage(`Pulsa «Verificar registro» para comprobar la solicitud ${pendingAttempt.id}.`);
+  } else if (draft.step === 2) {
+    void restoreDraftReview(draft.reviewOpen === true);
+  }
+  return true;
+}
+
+async function restoreDraftReview(reopen) {
+  restoringReview = true;
+  try {
+    await updateQuote();
+  } finally {
+    restoringReview = false;
+  }
+  if (wizard.hidden || step !== 2 || pendingAttempt) return;
+  if (!quote || quote.origin !== acceptedQuote?.origin || quote.destination !== acceptedQuote?.destination ||
+      quote.day !== acceptedQuote?.day || quote.rate !== acceptedQuote?.rate) {
+    showQuoteReview("La tasa se actualizó. Revisa el monto antes de continuar.");
+    return;
+  }
+  if (!$("origin-bank").value) {
+    if (draftPaymentMethod) showWizardMessage("Estamos comprobando el medio de pago guardado. Revisa la conexión e intenta nuevamente.");
+    else {
+      showStep(1);
+      showWizardMessage("Elige un medio de pago disponible para continuar.");
+    }
+    return;
+  }
+  if (reopen && !$("review-dialog").open && !panels[2].contains(document.activeElement)) openReview();
+}
+
 function openWizard(reset = false, targetStep = reset ? 0 : step) {
+  const resumeFromTracking = !previewMode && !reset && wizard.hidden && !formStarted;
   trackingRequest?.abort();
   trackingRequest = null;
   resetReceiptForm();
@@ -1799,6 +1920,13 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
   if (reset) resetWizard();
   $("tracking").hidden = true;
   wizard.hidden = false;
+  if (resumeFromTracking && restoreWizardDraft()) {
+    const heading = panels[step].querySelector("h1");
+    focusHeading(heading);
+    trackView(WIZARD_VIEWS[step], heading.textContent);
+    showSavedTracking();
+    return;
+  }
   showStep(targetStep);
   setSubmitting(false);
   showSavedTracking();
@@ -1863,13 +1991,16 @@ wizard.addEventListener("input", (event) => {
     updateCalculator();
   }
   if (event.target.hasAttribute("aria-invalid")) clearFieldErrors();
+  saveWizardDraft();
 });
 amountInput.addEventListener("compositionend", () => {
   formatAmountInput();
   updateCalculator();
+  saveWizardDraft();
 });
 wizard.addEventListener("change", (event) => {
   trackFormStart(event);
+  if (event.target === originSelect || event.target.id === "origin-bank") draftPaymentMethod = "";
   if (event.target === originSelect || event.target === destinationSelect) {
     if (event.target === originSelect) {
       // Mantiene la parte entera al cambiar a una moneda sin centavos.
@@ -1881,6 +2012,7 @@ wizard.addEventListener("change", (event) => {
     trackQuotePair();
   }
   if (event.target === destinationSelect || ["account-type", "account-type-ve"].includes(event.target.name)) updateAccountField();
+  saveWizardDraft();
 });
 
 let swapAngle = 0;
@@ -1890,6 +2022,7 @@ $("swap").addEventListener("click", () => {
     $("swap").querySelector(".swap-icon").style.transform = `rotate(${swapAngle}deg)`;
   }
   const oldOrigin = originSelect.value;
+  draftPaymentMethod = "";
   originSelect.value = destinationSelect.value;
   destinationSelect.value = oldOrigin;
   if (COUNTRIES[originSelect.value].decimals === 0) amountInput.value = amountInput.value.split(",")[0];
@@ -1898,6 +2031,7 @@ $("swap").addEventListener("click", () => {
   updateAccountField();
   void updateQuote();
   trackQuotePair();
+  saveWizardDraft();
 });
 
 wizard.addEventListener("submit", (event) => {
@@ -1916,6 +2050,7 @@ $("use-sender-data").addEventListener("click", () => {
   $("payer-name").value = $("sender-name").value.trim();
   $("payer-email").value = $("sender-email").value.trim();
   clearFieldErrors();
+  saveWizardDraft();
 });
 $("review-cancel").addEventListener("click", () => $("review-dialog").close());
 $("review-confirm").addEventListener("click", () => {
@@ -1924,6 +2059,7 @@ $("review-confirm").addEventListener("click", () => {
 });
 $("review-dialog").addEventListener("close", (event) => {
   if (!event.target.open) $("review-sections").replaceChildren();
+  saveWizardDraft();
   if (event.target.returnValue !== "" || wizard.hidden) return;
   if (previewMode) setPreviewScreen(WIZARD_VIEWS[step]);
   else trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
@@ -1978,9 +2114,11 @@ for (const id of ["contact", "receipt-whatsapp"]) {
   });
 }
 $("new-request").addEventListener("click", () => openWizard(true));
+window.addEventListener("pagehide", saveWizardDraft);
 window.addEventListener("focus", refreshVisibleQuote);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refreshVisibleQuote();
+  else saveWizardDraft();
 });
 setInterval(refreshVisibleQuote, 30000);
 
@@ -2000,9 +2138,10 @@ if (previewMode) {
   const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
   if (directId !== null) openTracking(directId.trim().toUpperCase(), null, directToken);
   else {
+    restoreWizardDraft();
     void getSiteSettings();
     showSavedTracking();
-    trackView(WIZARD_VIEWS[0], $("sender-title").textContent);
+    trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
   }
   void suggestPhonePrefix();
 }
