@@ -352,8 +352,8 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   line-height: 1;
 }
 .swap-icon { display: inline-block; transition: transform var(--swap-duration) var(--ease-spring); }
-.rate-credit { margin: 0.5rem 0 0.95rem; color: var(--text-secondary); font-size: 0.8125rem; text-align: right; }
-.rate-credit a { text-decoration: underline; text-underline-offset: 3px; }
+.rate-credit { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 0.75rem; margin: 0 0 0.45rem; color: var(--text-secondary); font-size: 0.8125rem; }
+.rate-credit a { display: inline-flex; align-items: center; min-height: var(--control-size); text-decoration: underline; text-underline-offset: 3px; }
 
 .account-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .account-fieldset legend { margin-bottom: 0.4rem; }

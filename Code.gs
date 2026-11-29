@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.28.4";
+const API_RELEASE = "2026.11.29.1";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -60,6 +60,7 @@ const ORDER_RECEIPT_COLUMN = 26;
 const ORDER_OPERATOR_HEADER = "Operador a cargo";
 const ORDER_DETAIL_HEADERS = ["Nacionalidad", "Titular del medio de pago", "Correo del medio de pago"];
 const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
+const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
 const BANK_CODES_VE = new Set("0102 0104 0105 0108 0114 0115 0128 0134 0137 0138 0146 0151 0156 0157 0163 0166 0168 0169 0171 0172 0173 0174 0175 0177 0178 0191 0601".split(" "));
@@ -159,7 +160,10 @@ function doPost(event) {
     const order = validateOrder_(payload, settings);
     const quote = getQuote_(order.originCurrency, order.destinationCurrency, settings.manualRates);
     if (payload.quoteDay !== quote.day || payload.rate !== quote.rate) {
-      return json_(failure_("QUOTE_CHANGED", "La tasa cambió. Revisa la cotización actualizada.", { quote }));
+      const provider = settings.rateSources[`${quote.origin}:${quote.destination}`];
+      return json_(failure_("QUOTE_CHANGED", "La tasa cambió. Revisa la cotización actualizada.", {
+        quote: provider && quote.source === "manual" ? { ...quote, provider } : quote
+      }));
     }
     if (payload.id.slice(4, 12) !== quote.day.replace(/-/g, "")) {
       return json_(failure_("INVALID_REQUEST", "El código debe corresponder al día de la cotización."));
@@ -644,7 +648,7 @@ function prepareOperationalSettings_(spreadsheet) {
 }
 
 function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME) {
-  const result = { paymentMethods: { TODOS: [] }, manualRates: {} };
+  const result = { paymentMethods: { TODOS: [] }, manualRates: {}, rateSources: {} };
   const sheet = spreadsheet.getSheetByName(name);
   if (!sheet || !sheet.getLastRow()) {
     result.paymentMethods.TODOS = [DEFAULT_PAYMENT_METHOD];
@@ -652,7 +656,8 @@ function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME
   }
   const [headers, ...rows] = sheet.getRange(1, 1, sheet.getLastRow(), SETTINGS_HEADERS.length).getValues();
   if (!headers.every((value, i) => value === SETTINGS_HEADERS[i])) throw new Error("Revisa los encabezados de " + name + ".");
-  for (const [type, origin, destination, value, active] of rows) {
+  const rateRows = new Map();
+  for (const [index, [type, origin, destination, value, active]] of rows.entries()) {
     if (String(active).trim().toUpperCase() !== "SI") continue;
     if (type === "MEDIO_PAGO" && (origin === "TODOS" || Object.prototype.hasOwnProperty.call(COUNTRIES, origin)) &&
         typeof value === "string" && value.trim() && value.length <= 120) {
@@ -664,7 +669,19 @@ function readOperationalSettings_(spreadsheet, name = CONFIG.SETTINGS_SHEET_NAME
           typeof value !== "number" || value <= 0 || !Number.isFinite(value)) {
         throw new Error("Revisa los códigos de moneda y el valor numérico de las tasas activas en Configuracion.");
       }
-      result.manualRates[`${origin}:${destination}`] = value;
+      const pair = `${origin}:${destination}`;
+      result.manualRates[pair] = value;
+      rateRows.set(pair, index);
+    }
+  }
+  if (name === CONFIG.SETTINGS_SHEET_NAME && rateRows.size) {
+    try {
+      const notes = sheet.getRange(2, 4, rows.length, 1).getNotes();
+      for (const [pair, index] of rateRows) {
+        if (notes[index][0].split("\n", 1)[0] === BINANCE_RATE_NOTE) result.rateSources[pair] = "binance-p2p";
+      }
+    } catch {
+      console.warn("No se pudo leer el origen de las tasas configuradas.");
     }
   }
   return result;

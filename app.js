@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.28.7";
+const WEB_RELEASE = "2026.11.29.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -8,6 +8,7 @@ const CONFIG = Object.freeze({
   SPREAD_PERCENT: 0,
   TIME_ZONE: "America/Santiago",
   RATE_URL: "https://open.er-api.com/v6/latest/",
+  PHONE_COUNTRY_URL: "https://api.country.is/",
   FALLBACK_RATES_USD: Object.freeze({ USD: 1, CLP: 1039, VES: 926, COP: 3577, PEN: 3.47, BRL: 5.77 }),
   MAX_AMOUNT: 1e12
 });
@@ -96,6 +97,7 @@ const BANKS_VE = [
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
 const LAST_TRACKING_KEY = "transferencias-express:saved-tracking:v1";
+const PHONE_COUNTRY_KEY = "transferencias-express:phone-country:v1";
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const RECEIPT_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 const RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
@@ -162,7 +164,9 @@ let completedStages = 0;
 let nodeDetailTrigger = null;
 let celebrationTimer = 0;
 let checkSvgTemplate = parseCheckSvg(FALLBACK_CHECK);
-let siteSettings = { paymentMethods: {}, manualRates: {} };
+let siteSettings = { paymentMethods: {}, manualRates: {}, rateSources: {} };
+let suggestedPhoneCountry = previewMode ? "CL" : "US";
+let phonePrefixEdited = false;
 let settingsUntil = 0;
 let settingsRequest = null;
 const sentDiagnostics = new Map();
@@ -480,8 +484,35 @@ function populateSelectors() {
   }
   originSelect.value = "CL";
   destinationSelect.value = "VE";
-  phoneCountrySelect.value = "CL";
+  phoneCountrySelect.value = suggestedPhoneCountry;
   updateCountryLabels();
+}
+
+async function suggestPhonePrefix() {
+  let country;
+  try {
+    country = sessionStorage.getItem(PHONE_COUNTRY_KEY);
+  } catch {
+    // The lookup also works when the browser blocks session storage.
+  }
+  if (!Object.prototype.hasOwnProperty.call(COUNTRIES, country)) {
+    try {
+      const result = await fetchJson(CONFIG.PHONE_COUNTRY_URL, { credentials: "omit", referrerPolicy: "no-referrer" }, 2500);
+      country = typeof result?.country === "string" ? result.country.toUpperCase() : "";
+      country = Object.prototype.hasOwnProperty.call(COUNTRIES, country) ? country : "US";
+      try {
+        sessionStorage.setItem(PHONE_COUNTRY_KEY, country);
+      } catch {
+        // The suggestion remains available on this page.
+      }
+    } catch {
+      country = "US";
+    }
+  }
+  suggestedPhoneCountry = country;
+  if (!phonePrefixEdited && !$("sender-phone").value && document.activeElement !== phoneCountrySelect) {
+    phoneCountrySelect.value = country;
+  }
 }
 
 function updatePaymentMethods() {
@@ -499,9 +530,12 @@ async function getSiteSettings() {
   if (!settingsRequest) {
     const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
     url.searchParams.set("config", "1");
-    settingsRequest = fetchJson(url, { cache: "no-store", credentials: "omit" }, 3500).then((result) => {
+    settingsRequest = fetchJson(url, { cache: "no-store", credentials: "omit" }, 6000).then((result) => {
       if (result?.ok && result.paymentMethods && result.manualRates) {
-        siteSettings = { paymentMethods: result.paymentMethods, manualRates: result.manualRates };
+        siteSettings = {
+          paymentMethods: result.paymentMethods, manualRates: result.manualRates,
+          rateSources: result.rateSources || {}
+        };
       } else {
         reportDiagnostic("CONFIG_ERROR", "cotizacion");
       }
@@ -644,18 +678,38 @@ function getRates(currency, day) {
   return rateRequests.get(key);
 }
 
+function updateRateCredit(source, origin, destination) {
+  const credit = $("rate-credit");
+  const first = $("rate-credit-primary");
+  const second = $("rate-credit-secondary");
+  credit.hidden = source !== "binance-p2p" && source !== "live";
+  second.hidden = source !== "binance-p2p";
+  if (source === "binance-p2p") {
+    for (const [link, currency] of [[first, origin], [second, destination]]) {
+      link.href = `https://c2c.binance.com/es/trade/buy/USDT?fiat=${currency}`;
+      link.textContent = `${currency} en Binance P2P`;
+    }
+  } else if (source === "live") {
+    first.href = "https://www.exchangerate-api.com";
+    first.textContent = "Rates By Exchange Rate API";
+  }
+}
+
 function updateCalculator() {
   const origin = COUNTRIES[originSelect.value].currency;
   const destination = COUNTRIES[destinationSelect.value].currency;
   const current = quote && quote.origin === origin && quote.destination === destination && quote.day === today() ? quote : null;
+  const source = current?.source === "manual" && current.provider === "binance-p2p" ? current.provider : current?.source;
   $("rate-card").dataset.source = current?.source || "loading";
   $("rate-badge").textContent = ({
     live: "Tasa actualizada hoy",
+    "binance-p2p": "Referencia Binance P2P",
     manual: "Tasa de Transferencias Express",
     fallback: "Tasa de respaldo · estimada",
     local: "Transferencia local",
     preview: "Tasa de prueba"
-  })[current?.source] || "Consultando tasa";
+  })[source] || "Consultando tasa";
+  updateRateCredit(source, origin, destination);
   $("rate-value").textContent = current ? `1 ${origin} = ${rateFormat.format(current.rate)} ${destination}` : "—";
   const amount = readAmount();
   const receive = current && amount > 0 ? roundCurrency(amount * current.rate, destination) : 0;
@@ -682,7 +736,7 @@ async function updateQuote() {
   } else if (origin === destination) {
     next = { origin, destination, day, rate: 1, source: "local" };
   } else if (Number.isFinite(manualRate) && manualRate > 0) {
-    next = { origin, destination, day, rate: manualRate, source: "manual" };
+    next = { origin, destination, day, rate: manualRate, source: "manual", provider: settings.rateSources[pair] };
   } else if (serverQuote?.day === day && serverQuote.source !== "manual") {
     next = serverQuote;
   } else {
@@ -1089,6 +1143,8 @@ async function registerTransfer() {
         const pair = `${updated.origin}:${updated.destination}`;
         if (updated.source === "manual") siteSettings.manualRates[pair] = updated.rate;
         else delete siteSettings.manualRates[pair];
+        if (updated.source === "manual" && updated.provider === "binance-p2p") siteSettings.rateSources[pair] = updated.provider;
+        else delete siteSettings.rateSources[pair];
         serverQuotes.set(pair, updated);
         settingsUntil = 0;
         quote = updated;
@@ -1715,7 +1771,8 @@ function resetWizard() {
   wizard.reset();
   originSelect.value = "CL";
   destinationSelect.value = "VE";
-  phoneCountrySelect.value = "CL";
+  phonePrefixEdited = false;
+  phoneCountrySelect.value = suggestedPhoneCountry;
   pendingAttempt = null;
   acceptedQuote = null;
   formStarted = false;
@@ -1749,6 +1806,8 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
 }
 
 populateSelectors();
+phoneCountrySelect.addEventListener("change", () => { phonePrefixEdited = true; });
+$("sender-phone").addEventListener("input", () => { phonePrefixEdited = true; });
 for (const [code, bank] of BANKS_VE) $("recipient-bank-ve").add(new Option(`${code} · ${bank}`, code));
 updatePaymentMethods();
 updateAccountField();
@@ -1941,7 +2000,9 @@ if (previewMode) {
   const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
   if (directId !== null) openTracking(directId.trim().toUpperCase(), null, directToken);
   else {
+    void getSiteSettings();
     showSavedTracking();
     trackView(WIZARD_VIEWS[0], $("sender-title").textContent);
   }
+  void suggestPhonePrefix();
 }

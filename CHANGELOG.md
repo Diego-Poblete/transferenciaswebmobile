@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.29.1
+
+- La web sugiere el prefijo telefónico según el país aproximado de la conexión. Usa +1 como respaldo y respeta la selección manual.
+- La calculadora muestra la fuente de la cotización y los enlaces a Binance P2P cuando la referencia del par viene de Binance.
+
 ## 2026.11.28.7 · Web
 
 - Ante un error explícito de Apps Script, el navegador verifica el registro reenviando primero el mismo intento. Apps Script puede completar las notificaciones pendientes de la fila existente.

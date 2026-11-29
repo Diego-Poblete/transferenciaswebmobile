@@ -53,12 +53,13 @@ new vm.Script(backend + `
     ["BAJO", "SI", 10, "USD", "MONEDA_ORIGEN", 0, 99.99, "Alias bajo", "Banco", "", "MOCK-A", "Titular", "", "", "", DEFAULT_PAYMENT_METHOD],
     ["ALTO", "SI", 10, "USD", "MONEDA_ORIGEN", 100, "", "Alias alto", "Banco", "", "MOCK-B", "Titular", "", "", "", DEFAULT_PAYMENT_METHOD]
   ];
-  const makeSheet = (rows) => ({
+  const makeSheet = (rows, notes = []) => ({
     getMaxColumns: () => 16,
     getLastRow: () => rows.length,
     getRange(row, column, height = 1, width = 1) {
       const values = rows.slice(row - 1, row - 1 + height).map((r) => r.slice(column - 1, column - 1 + width));
-      return { getValue: () => values[0][0], getValues: () => values, getDisplayValues: () => values.map((r) => r.map(String)) };
+      return { getValue: () => values[0][0], getValues: () => values, getDisplayValues: () => values.map((r) => r.map(String)),
+        getNotes: () => values.map((_, i) => [notes[row + i - 1] || ""]) };
     }
   });
   sheets.set(CONFIG.PAYMENT_ACCOUNTS_SHEET_NAME, makeSheet(ruleRows));
@@ -66,7 +67,7 @@ new vm.Script(backend + `
     ["DEMO-ZELLE", "SI", 1, "USD", "USD_EQUIV", 0, "", "Zelle", "Banco", "", "FICTICIO-Z", "Titular", "", "", "", "Zelle"]
   ]));
   sheets.set(INCIDENT_SHEET_NAME, { getLastRow: () => events.length + 1, appendRow: (row) => events.push(row) });
-  sheets.set(CONFIG.SHEET_NAME, {});
+  sheets.set(CONFIG.SHEET_NAME, { getLastRow: () => 1, getParent: () => book });
   sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS, ["MEDIO_PAGO", "TODOS", "", DEFAULT_PAYMENT_METHOD, "SI"]]));
   sheets.set(QA_SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS,
     ["MEDIO_PAGO", "US", "", "Zelle", "SI"], ["TASA", "USD", "VES", 4, "SI"]
@@ -109,6 +110,16 @@ new vm.Script(backend + `
   assert.ok(!outputs[4].data[6].includes("FICTICIO-Z"));
   assert.equal(events.length, 0);
   assert.equal(doGet({ parameter: { health: "1" } }).ok, true);
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS,
+    ["TASA", "CLP", "VES", 1.05, "SI"],
+    ["TASA", "USD", "VES", 999, "NO"],
+    ["TASA", "USD", "VES", 1000, "SI"]
+  ], ["", BINANCE_RATE_NOTE + String.fromCharCode(10) + "Información privada", BINANCE_RATE_NOTE, ""]));
+  const settings = doGet({ parameter: { config: "1" } });
+  assert.equal(settings.manualRates["CLP:VES"], 1.05);
+  assert.equal(settings.manualRates["USD:VES"], 1000);
+  assert.equal(JSON.stringify(settings.rateSources), '{"CLP:VES":"binance-p2p"}');
+  assert.ok(!JSON.stringify(settings).includes("Información privada"));
 
   const diagnostic = { action: "diagnostic", version: webRelease, screen: "seguimiento", code: "TRACKING_SLOW", ms: 3100 };
   const post = (payload) => doPost({ postData: { contents: JSON.stringify(payload) } });

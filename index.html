@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.11.28.7">
-  <script defer src="app.js?v=2026.11.28.7"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.11.29.1">
+  <script defer src="app.js?v=2026.11.29.1"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -124,7 +124,10 @@
                 </div>
               </div>
             </div>
-            <p class="rate-credit"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></p>
+            <p class="rate-credit" id="rate-credit" hidden>
+              <a id="rate-credit-primary" target="_blank" rel="noopener noreferrer"></a>
+              <a id="rate-credit-secondary" target="_blank" rel="noopener noreferrer" hidden></a>
+            </p>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Medio de pago
                 <select id="origin-bank" class="glass-input" required><option value="">Selecciona tu medio de pago</option></select>
@@ -334,7 +337,7 @@
       </section>
       <noscript><p class="notice">Activa JavaScript para cotizar y consultar tus transferencias.</p></noscript>
     </main>
-    <footer class="site-version">Versión web 2026.11.28.7</footer>
+    <footer class="site-version">Versión web 2026.11.29.1</footer>
   </div>
 </body>
 </html>
