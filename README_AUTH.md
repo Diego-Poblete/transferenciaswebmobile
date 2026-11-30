@@ -44,6 +44,8 @@ El diagnóstico usa lecturas de cero filas o recuentos y un POST de consulta de 
 
 ## Seis pruebas con datos ficticios
 
+La [guía de pruebas móvil](https://diego-poblete.github.io/transferenciaswebmobile/qa.html) incluye 46 casos con datos para copiar, pasos y resultados esperados. Cubre el recorrido básico, cuentas de correo y Google, recuperación, invitados, dos cuentas separadas y cambio de dominio.
+
 Abre primero [el diagnóstico publicado](https://diego-poblete.github.io/transferenciaswebmobile/?audit=1). Para las pruebas con cuenta, usa un alojamiento apto para transacciones o `http://127.0.0.1:8000/` desde la carpeta del proyecto. Si pruebas en local, inicia `python3 -m http.server 8000 --bind 127.0.0.1`. En GitHub Pages la prueba de los formularios usa `?preview=acceso`. Usa un correo que controles para recibir enlaces o confirmaciones. Los ejemplos suponen una cuenta Gmail con alias. Sustituye `tuusuario` por tu usuario. Evita realizar pagos y coordina las filas QA con el operador.
 
 | Campo | Invitado | Cliente con cuenta |

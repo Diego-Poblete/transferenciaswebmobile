@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090B10">
+  <meta name="referrer" content="no-referrer">
+  <title>Guía de pruebas · Transferencias Express</title>
+  <link rel="stylesheet" href="styles.css?v=2026.11.30.3">
+  <style>
+    .qa-content { display: grid; gap: 0.85rem; padding: 1.25rem var(--gutter) 2rem; }
+    .qa-content > .section-heading { margin-bottom: 0.25rem; }
+    .qa-content :is(.qa-intro, .qa-data, .qa-ending) { display: grid; gap: 0.65rem; }
+    .qa-content :is(.qa-intro, .qa-data, .qa-ending) p, .qa-case p { color: var(--text-secondary); line-height: 1.55; }
+    .qa-content a:not(.button):not(.brand) { color: var(--amber-gold); text-decoration: underline; text-underline-offset: 0.18em; }
+    .qa-content code { overflow-wrap: anywhere; }
+    .qa-intro ol { list-style: decimal; padding-inline-start: 1.4rem; }
+    .qa-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+    .qa-links .button { padding-inline: 0.4rem; }
+    .qa-toc { display: grid; gap: 0.45rem; }
+    .qa-group { scroll-margin-top: 1rem; }
+    .qa-group summary { min-height: var(--control-size); cursor: pointer; padding-block: 0.25rem; }
+    .qa-group summary h2 { display: inline; margin-right: 0.35rem; font-size: 1.05rem; }
+    .qa-group summary small { color: var(--text-secondary); white-space: nowrap; font-size: 0.8rem; font-weight: 500; }
+    .qa-group-note { margin-block: 0.55rem; color: var(--text-secondary); }
+    .qa-cases { display: grid; gap: 0.65rem; padding: 0; list-style: none; }
+    .qa-case { display: grid; gap: 0.35rem; border-top: 1px solid var(--glass-border); padding-top: 0.4rem; overflow-wrap: anywhere; }
+    .qa-case-label { color: var(--text-primary); display: flex; align-items: center; min-height: var(--control-size); gap: 0.6rem; font-weight: 670; cursor: pointer; }
+    .qa-case-label small { color: var(--amber-gold); margin-right: 0.15rem; }
+    .qa-case-label input[type="checkbox"] { accent-color: var(--amber-mid); flex: 0 0 1.2rem; width: 1.2rem; height: 1.2rem; min-height: 0; padding: 0; }
+    .qa-data dl { margin: 0; display: grid; gap: 0.38rem; }
+    .qa-data dt { font-weight: 660; }
+    .qa-data dd { margin: 0 0 0.28rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .qa-content pre { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-row">
+        <a class="brand" href="./" aria-label="Transferencias Express, inicio">
+          <span class="brand-mark" aria-hidden="true">⇄</span>
+          <span>Transferencias <strong>Express</strong></span>
+        </a>
+        <a class="button btn-glass-secondary" href="./?preview=acceso">Vista de prueba</a>
+      </div>
+    </header>
+    <main class="qa-content">
+      <header class="section-heading">
+        <h1>Guía de pruebas</h1>
+        <p>Comprueba el acceso, el envío como invitado y el seguimiento antes de cambiar de dominio.</p>
+      </header>
+
+      <section class="card glass-surface qa-intro" aria-labelledby="qa-start">
+        <h2 id="qa-start">Empieza aquí</h2>
+        <p>Si es tu primera prueba, haz los casos P01 y P02. Luego sigue con C01, S01, I02, T01, T06 y E01. Son el recorrido básico para saber si puedes crear una cuenta, entrar, enviar como invitado y acceder a cada solicitud.</p>
+        <div class="qa-links">
+          <a class="button btn-amber-glow" href="./?audit=1">Abrir diagnóstico</a>
+          <a class="button btn-glass-secondary" href="./?preview=acceso">Probar la portada</a>
+        </div>
+        <p><strong>En este sitio.</strong> El diagnóstico consulta los servicios activos. La vista de prueba recorre pantallas con datos ficticios. El diagnóstico puede dar 5 de 5 y todavía quedar pendiente un registro real o la entrega de un correo.</p>
+        <p><strong>Para probar cuentas reales.</strong> Usa una copia de QA con HTTPS o abre la web en tu computador desde <code>http://127.0.0.1:8000/</code>. Para probar el login en el teléfono usa una URL HTTPS de QA. GitHub Pages sirve el diagnóstico y las pantallas simuladas. <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits#usage-limits">Límites de GitHub Pages</a></p>
+        <details>
+          <summary>Abrir en mi computador</summary>
+          <ol>
+            <li>En VS Code, abre la carpeta de Transferencias Express.</li>
+            <li>Abre <strong>Terminal → Nueva terminal</strong> y pega el comando siguiente.</li>
+            <li>Presiona Enter y visita <a href="http://127.0.0.1:8000/">127.0.0.1:8000</a> en ese computador. Conserva la terminal abierta.</li>
+          </ol>
+          <pre><code>python3 -m http.server 8000 --bind 127.0.0.1</code></pre>
+        </details>
+        <p>Abrir en tu computador cambia dónde ves la web. Si su configuración apunta a los servicios activos, una prueba real escribe en esas tablas y puede enviar correos. Confirma con Angel el entorno y las filas de prueba antes de enviar. Ejecuta los casos de escribir, borrar, simular abonos o cambiar reglas en una copia de QA cuando esté disponible. Usa correos que controles y evita mover dinero.</p>
+      </section>
+
+      <section class="card glass-surface qa-data" aria-labelledby="qa-data-title">
+        <h2 id="qa-data-title">Datos para copiar</h2>
+        <p>Si usas Gmail, cambia <code>tuusuario</code> por la parte de tu correo antes de la arroba. Usa una contraseña inventada y exclusiva de QA por cada cuenta. Si un caso pide crear una cuenta nueva, usa un correo diferente que puedas abrir.</p>
+        <details open>
+          <summary>Cuenta A y cuenta B</summary>
+          <dl>
+            <dt>Cuenta A</dt><dd>Camila Pruebas · <code>tuusuario+te-qa-a@gmail.com</code></dd>
+            <dt>Cuenta B</dt><dd>Mateo Pruebas · <code>tuusuario+te-qa-b@gmail.com</code></dd>
+          </dl>
+        </details>
+        <details>
+          <summary>Solicitud como invitado</summary>
+          <dl>
+            <dt>Remitente</dt><dd>Remitente QA Invitado · Chilena · <code>DOC-QA-INV-001</code> · <code>+56 900000001</code></dd>
+            <dt>Correo del remitente y del medio de pago</dt><dd><code>tuusuario+te-qa-invitado@gmail.com</code></dd>
+            <dt>Envío</dt><dd>Chile → Venezuela · 10.000 CLP · Transferencia bancaria · Titular del medio de pago Remitente QA Invitado · Referencia <code>QA-INV</code></dd>
+            <dt>Destinatario</dt><dd>Destino QA Invitado · <code>V-12345678</code> · 0115 Banco Exterior · Transferencia bancaria · <code>01150000000000000001</code> · correo vacío</dd>
+          </dl>
+        </details>
+        <details>
+          <summary>Solicitud con cuenta y variante Pago Móvil</summary>
+          <dl>
+            <dt>Remitente</dt><dd>Camila Pruebas · Chilena · <code>DOC-QA-CTA-001</code> · <code>+56 900000002</code></dd>
+            <dt>Correo del remitente y del medio de pago</dt><dd>El correo de la Cuenta A</dd>
+            <dt>Envío</dt><dd>Chile → Venezuela · 20.000 CLP · Transferencia bancaria · Titular del medio de pago Camila Pruebas · Referencia <code>QA-CTA</code></dd>
+            <dt>Destinatario</dt><dd>Destino QA Camila · <code>V-12345678</code> · 0115 Banco Exterior · Transferencia bancaria · <code>01150000000000000000</code> · correo vacío</dd>
+            <dt>Variante Pago Móvil</dt><dd>Destino QA Móvil · <code>V-12345679</code> · mismo banco · Pago Móvil · <code>04120000000</code> · referencia <code>QA-MOVIL</code></dd>
+          </dl>
+        </details>
+      </section>
+
+      <nav class="card glass-surface qa-toc" aria-label="Ir a un grupo de pruebas">
+        <h2>Elige una prueba</h2>
+        <p>Abre cada grupo y marca los casos que pasen. Anota tus resultados por separado si vas a cerrar la página.</p>
+        <a class="button btn-glass-secondary" href="#portada">1. La portada y los botones</a>
+        <a class="button btn-glass-secondary" href="#cuentas">2. Crear una cuenta</a>
+        <a class="button btn-glass-secondary" href="#sesion">3. Entrar y salir</a>
+        <a class="button btn-glass-secondary" href="#recuperacion">4. Recuperar contraseña y usar Google</a>
+        <a class="button btn-glass-secondary" href="#invitado">5. Cotizar y enviar como invitado</a>
+        <a class="button btn-glass-secondary" href="#transferencias">6. Perfil, agenda e historial</a>
+        <a class="button btn-glass-secondary" href="#seguimiento">7. Enlaces privados, comprobantes y avisos</a>
+        <a class="button btn-glass-secondary" href="#dominio">8. Antes y después de cambiar de dominio</a>
+      </nav>
+        <details id="portada" class="card glass-surface qa-group" open>
+          <summary><h2>1. La portada y los botones <small>· 3 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>P01</small> Diagnóstico del sitio</span></label>
+              <p><strong>Haz esto.</strong> Pulsa Abrir diagnóstico. Espera a que aparezcan los cinco resultados y anota la versión de la API que muestra Google Apps Script.</p>
+              <p><strong>Debe pasar esto.</strong> Aparecen 5 de 5. La prueba de permisos indica que las tablas rechazan la lectura de un visitante o muestran cero filas visibles.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>P02</small> Entrar, crear cuenta e invitado</span></label>
+              <p><strong>Haz esto.</strong> Abre la vista de prueba. Entra y sal de ambos cuadros de cuenta. Prueba el ojo de la contraseña y luego Continuar como invitado.</p>
+              <p><strong>Debe pasar esto.</strong> Cada botón abre la pantalla correcta. La contraseña se oculta al cerrar. Invitado abre el Paso 1. Esta vista sirve para revisar la interfaz con datos ficticios.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>P03</small> Safari, Chrome y teclado</span></label>
+              <p><strong>Haz esto.</strong> Repite el ejercicio en Safari de iPhone y Chrome de Android. Gira el teléfono y abre el teclado. En un computador, prueba Tab y Escape.</p>
+              <p><strong>Debe pasar esto.</strong> Puedes ver el campo activo y llegar a los botones. El teclado, el giro y el zoom de texto permiten completar el formulario. Al cerrar el cuadro, el foco vuelve al botón desde el que entraste.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="cuentas" class="card glass-surface qa-group">
+          <summary><h2>2. Crear una cuenta <small>· 6 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C01</small> Correo nuevo con alta inmediata</span></label>
+              <p><strong>Haz esto.</strong> En el sitio de QA, pulsa Crear cuenta. Usa Camila Pruebas, el correo A y una contraseña exclusiva de prueba. El correo debe estar libre en Supabase.</p>
+              <p><strong>Debe pasar esto.</strong> Con la confirmación desactivada, se abre el formulario con el correo de Camila. En Supabase → Authentication → Users hay un usuario A. En Table Editor → profiles hay una fila con el mismo ID.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C02</small> Campos vacíos y correo mal escrito</span></label>
+              <p><strong>Haz esto.</strong> Intenta crear la cuenta dejando cada campo vacío, uno por vez. Repite con el nombre compuesto solo por espacios y con el correo camila-sin-arroba.</p>
+              <p><strong>Debe pasar esto.</strong> Aparece una indicación para corregir el campo. Sigues en Crear cuenta y el intento inválido deja las tablas de Supabase intactas.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C03</small> Contraseñas cortas y distintas</span></label>
+              <p><strong>Haz esto.</strong> Prueba cinco caracteres. Luego usa una clave válida y cambia un carácter en Confirmar contraseña. Prueba también el mínimo de la política configurada en Supabase.</p>
+              <p><strong>Debe pasar esto.</strong> El formulario bloquea la clave corta o la confirmación distinta. Una contraseña que cumple la política permite continuar con los otros datos válidos.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C04</small> Correo repetido</span></label>
+              <p><strong>Haz esto.</strong> Vuelve a Crear cuenta con el correo A después de haberlo registrado. Usa un nombre distinto y otra contraseña.</p>
+              <p><strong>Debe pasar esto.</strong> La cuenta A y su perfil se conservan. La contraseña original sigue funcionando y Supabase mantiene una sola fila para A.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C05</small> Doble toque y conexión interrumpida</span></label>
+              <p><strong>Haz esto.</strong> En la copia de pruebas, toca Crear mi cuenta dos veces seguidas para un correo libre. Repite con otro correo y desconecta la red antes de enviar. Restaura la conexión y revisa Supabase antes de volver a tocar.</p>
+              <p><strong>Debe pasar esto.</strong> El botón indica que está procesando y vuelve a estar disponible. Luego de comprobar el resultado y reintentar, hay como máximo un usuario y un perfil para cada correo. El invitado sigue disponible.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>C06</small> Alta con confirmación de correo · si está habilitada</span></label>
+              <p><strong>Haz esto.</strong> Con otro correo controlado, crea la cuenta. Intenta entrar antes de confirmar. Abre el mensaje, pulsa el enlace y vuelve a entrar.</p>
+              <p><strong>Debe pasar esto.</strong> Antes de confirmar aparece el aviso y el acceso queda pendiente. Después de confirmar vuelve al alojamiento de QA y abre la cuenta correcta. Registra esta prueba como No aplica si la configuración elegida es alta inmediata.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="sesion" class="card glass-surface qa-group">
+          <summary><h2>3. Entrar y salir <small>· 7 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S01</small> Entrar con correo correcto</span></label>
+              <p><strong>Haz esto.</strong> Cierra sesión. Pulsa Iniciar sesión e ingresa el correo A con su contraseña. Repite usando espacios al principio y al final del correo.</p>
+              <p><strong>Debe pasar esto.</strong> Ves el nombre de Camila en el menú de cuenta y puedes abrir Mis datos. La contraseña corresponde a la cuenta y el formulario recorta los espacios del correo.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S02</small> Contraseña incorrecta y correo desconocido</span></label>
+              <p><strong>Haz esto.</strong> Prueba con el correo A y una clave incorrecta. Luego usa un correo controlado que todavía no esté registrado.</p>
+              <p><strong>Debe pasar esto.</strong> Ambos intentos quedan fuera de la cuenta y muestran un mensaje de ayuda. La respuesta evita revelar cuál correo está registrado.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S03</small> Ver y ocultar la contraseña</span></label>
+              <p><strong>Haz esto.</strong> Escribe una contraseña de prueba. Pulsa el ojo dos veces. Cierra el cuadro y vuelve a abrirlo.</p>
+              <p><strong>Debe pasar esto.</strong> La contraseña se muestra y se oculta a demanda. Al reabrir, el campo está vacío y vuelve a ocultar lo que escribas.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S04</small> Recargar en la misma pestaña</span></label>
+              <p><strong>Haz esto.</strong> Entra como A, completa parte del Paso 1 y recarga. Haz otra recarga desde el Paso 2 después de escribir un monto de prueba.</p>
+              <p><strong>Debe pasar esto.</strong> La sesión se mantiene en esa pestaña. El borrador, el paso, los campos escritos y los datos del perfil se conservan según el momento en que se guardaron.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S05</small> Cerrar sesión y reabrir</span></label>
+              <p><strong>Haz esto.</strong> Con A abierta, pulsa Cerrar sesión, recarga y luego elige Invitado. Vuelve a entrar como A después de comprobar el formulario.</p>
+              <p><strong>Debe pasar esto.</strong> La portada muestra Entrar. El invitado ve un formulario limpio. Al volver a entrar como A, el perfil, la agenda y el historial guardados en la cuenta reaparecen.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S06</small> Dos cuentas en el mismo navegador</span></label>
+              <p><strong>Haz esto.</strong> Si falta B, créala con el correo de la ficha. Guarda un dato exclusivo para A, cierra la sesión e inicia con el correo B. Prueba también el botón Atrás del navegador.</p>
+              <p><strong>Debe pasar esto.</strong> B ve sus propios datos. El borrador, los destinatarios y el historial de A quedan fuera de la vista de B.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>S07</small> Ventana privada nueva</span></label>
+              <p><strong>Haz esto.</strong> Con A abierta en una ventana normal, pega la dirección inicial en una ventana privada nueva. Haz lo mismo en otro dispositivo.</p>
+              <p><strong>Debe pasar esto.</strong> En el contexto independiente aparece la portada. Al entrar con el correo A, se recuperan los datos guardados en Supabase.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="recuperacion" class="card glass-surface qa-group">
+          <summary><h2>4. Recuperar contraseña y usar Google <small>· 6 pruebas</small></h2></summary>
+          <p class="qa-group-note">El correo para cambiar la contraseña sale de Supabase. Para enviarlo a clientes, configura un proveedor de correo en Supabase. Para los enlaces que se abren en otro teléfono, usa las plantillas del proyecto. <a href="https://supabase.com/docs/guides/auth/auth-smtp">Configuración de correo</a> · <a href="https://github.com/Diego-Poblete/transferenciaswebmobile/blob/main/README_AUTH.md#3-habilita-el-correo-y-si-lo-necesitas-google">Guía del proyecto</a></p>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R01</small> Recuperar una contraseña</span></label>
+              <p><strong>Haz esto.</strong> En Iniciar sesión, escribe el correo A y pulsa ¿Olvidaste tu contraseña? Abre el mensaje de Supabase y sigue el enlace recibido. Si la página ofrece Verificar enlace de correo, púlsalo. Escribe y confirma una nueva contraseña de prueba.</p>
+              <p><strong>Debe pasar esto.</strong> Aparece Nueva contraseña. Después de guardarla, la clave nueva permite entrar y la anterior deja de funcionar. El historial sigue bajo el mismo perfil.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R02</small> Correo inexistente en recuperación</span></label>
+              <p><strong>Haz esto.</strong> Solicita recuperación para un alias controlado que nunca hayas registrado. Compara el mensaje con el que aparece al usar el correo A.</p>
+              <p><strong>Debe pasar esto.</strong> La interfaz muestra un mensaje general. El alias desconocido queda sin correo de recuperación ni cuenta nueva.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R03</small> Enlace usado, vencido o cancelado</span></label>
+              <p><strong>Haz esto.</strong> Reabre el enlace de recuperación después de usarlo. En otra prueba, pide un enlace y cancela en la pantalla de nueva contraseña. Si tienes un enlace vencido de QA, ábrelo también.</p>
+              <p><strong>Debe pasar esto.</strong> Un enlace usado o vencido lleva a un error controlado y permite pedir otro. Cancelar deja el acceso en estado seguro y conserva la contraseña vigente.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R04</small> Correo en otro dispositivo · si usas las plantillas de la guía</span></label>
+              <p><strong>Haz esto.</strong> Abre una recuperación en otro navegador o teléfono mediante las plantillas de enlace de Supabase documentadas para el proyecto.</p>
+              <p><strong>Debe pasar esto.</strong> El enlace vuelve al sitio correcto y permite verificarlo. Si este flujo será ofrecido a clientes, debe pasar antes de lanzar.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R05</small> Google habilitado</span></label>
+              <p><strong>Haz esto.</strong> En la copia de QA, pulsa Continuar con Google, elige una cuenta de prueba y completa el acceso. Cierra sesión, repite con la misma cuenta y comprueba el perfil en Supabase.</p>
+              <p><strong>Debe pasar esto.</strong> Google devuelve al alojamiento correcto. El mismo usuario vuelve a abrir su perfil y la agenda. Supabase mantiene una sola fila de perfil para su ID.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>R06</small> Cancelar Google o proveedor apagado</span></label>
+              <p><strong>Haz esto.</strong> En Google, vuelve atrás o cancela. Si Google está desactivado en la copia de QA, prueba también el botón allí.</p>
+              <p><strong>Debe pasar esto.</strong> La cuenta queda cerrada. Puedes volver al correo y contraseña o elegir invitado. Si se ofrece Google al público, el caso R05 debe pasar.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="invitado" class="card glass-surface qa-group">
+          <summary><h2>5. Cotizar y enviar como invitado <small>· 5 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>I01</small> Invitado desde la portada</span></label>
+              <p><strong>Haz esto.</strong> Abre una ventana privada y pulsa Continuar como invitado. Completa la ficha Invitado de la guía hasta llegar a Revisar solicitud.</p>
+              <p><strong>Debe pasar esto.</strong> Puedes cotizar y revisar con el correo de contacto de la solicitud. La agenda y Mis envíos están reservados a cuentas. Hasta esta pantalla, Sheets sigue sin una fila nueva.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>I02</small> Registro y regreso con el enlace</span></label>
+              <p><strong>Haz esto.</strong> Después de coordinar la prueba con Angel, confirma la ficha Invitado una sola vez. Copia el enlace de seguimiento y ábrelo en otra ventana.</p>
+              <p><strong>Debe pasar esto.</strong> Hay una sola fila QA-INV en Solicitudes. El enlace privado abre el estado sin login. Supabase conserva los mismos usuarios y filas de historial.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>I03</small> Volver o recargar antes de confirmar</span></label>
+              <p><strong>Haz esto.</strong> En el Paso 2, pulsa Volver, corrige el dato que quieras y avanza. Recarga después de escribir el monto. Desde la revisión, usa Editar en cada sección y cancela la revisión sin confirmar.</p>
+              <p><strong>Debe pasar esto.</strong> Puedes corregir los tres pasos y el flujo conserva el borrador. La hoja Solicitudes sigue sin una fila nueva.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>I04</small> Servicio de cuentas temporalmente inaccesible</span></label>
+              <p><strong>Haz esto.</strong> En la copia de QA, prueba el sitio con Supabase sin configurar o simula solo la caída de Supabase. Pulsa Entrar y después Continuar como invitado.</p>
+              <p><strong>Debe pasar esto.</strong> El acceso con cuenta muestra un aviso. El invitado puede completar la operación mientras Apps Script esté disponible.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>I05</small> Guardar datos en este navegador</span></label>
+              <p><strong>Haz esto.</strong> Si aparece la opción de guardar datos en revisión, actívala para un borrador ficticio. Úsalos con su clave, prueba una clave incorrecta y elige eliminar el perfil local.</p>
+              <p><strong>Debe pasar esto.</strong> Solo la clave correcta abre el perfil local. La eliminación quita la opción de recuperar esos datos y las tablas de Supabase siguen intactas.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="transferencias" class="card glass-surface qa-group">
+          <summary><h2>6. Perfil, agenda e historial <small>· 9 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T01</small> Transferencia venezolana con cuenta</span></label>
+              <p><strong>Haz esto.</strong> Entra como A. Registra la ficha Cuenta A con la casilla Guardar este destinatario marcada. Guarda el código TRF de prueba.</p>
+              <p><strong>Debe pasar esto.</strong> El mismo TRF aparece en Solicitudes y en Mis envíos. Se actualiza el perfil de A, se guarda Banco Exterior y la cuenta conserva sus 20 dígitos. Si hay una regla de pago que coincide, se ve la cuenta de depósito correspondiente.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T02</small> Reusar un destinatario, agenda sin duplicados</span></label>
+              <p><strong>Haz esto.</strong> En QA, inicia otra solicitud como A. En el Paso 3, carga el destinatario guardado y repite el registro con el mismo banco y cuenta.</p>
+              <p><strong>Debe pasar esto.</strong> El Paso 3 activa Venezuela y el banco 0115, manteniendo tipo de cuenta y ceros iniciales. Al terminar hay dos TRF distintos y un solo destinatario para ese banco y cuenta.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T03</small> Casilla de agenda desmarcada</span></label>
+              <p><strong>Haz esto.</strong> Envía una solicitud desde A con otro destinatario ficticio, usando de la ficha Cuenta A la variante de Pago Móvil. Desmarca Guardar este destinatario antes de confirmar.</p>
+              <p><strong>Debe pasar esto.</strong> El TRF aparece en Sheets y Mis envíos. El destinatario nuevo queda fuera de la agenda.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T04</small> Cuenta bancaria, Pago Móvil y otros países</span></label>
+              <p><strong>Haz esto.</strong> Escribe la cuenta válida de 20 dígitos. Quita uno y prueba. Recupera los 20 y elige un banco distinto. Luego prueba Pago Móvil con el teléfono de la variante e intenta usarlo como cuenta bancaria.</p>
+              <p><strong>Debe pasar esto.</strong> El formulario acepta solo los datos adecuados para el tipo seleccionado. Cambiar de país, banco o tipo adapta los campos. Si cambia el corredor, revisas la cotización antes de confirmar.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T05</small> Editar perfil, borrar destinatario y conservar historial</span></label>
+              <p><strong>Haz esto.</strong> En Tu cuenta, cambia el nombre a Camila QA Actualizada y guárdalo. Abre otra vez. En Destinatarios, verifica que cancelar un borrado conserva el registro y ejecuta un borrado confirmado. Abre el TRF de T01.</p>
+              <p><strong>Debe pasar esto.</strong> El nombre se conserva. El destinatario eliminado sale de la agenda y el selector. El TRF anterior sigue disponible con sus datos de la operación.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T06</small> Dos cuentas con datos diferentes</span></label>
+              <p><strong>Haz esto.</strong> Entra con B en un navegador distinto o en una ventana privada. Registra una solicitud ficticia con otro nombre de destinatario. Compara Mis datos, Destinatarios y Mis envíos de A y B. Usa también el diagnóstico en las dos sesiones.</p>
+              <p><strong>Debe pasar esto.</strong> Cada cuenta ve solo sus datos. El diagnóstico reconoce el contrato de tablas con sesión y vuelve a probar el acceso anónimo por separado.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T07</small> La orden llega aunque falle la agenda</span></label>
+              <p><strong>Haz esto.</strong> En la copia de QA, con apoyo técnico simula un fallo de escritura en Supabase después de que Sheets acepte la solicitud. Restablece la conexión y usa Reintentar guardado en mi cuenta.</p>
+              <p><strong>Debe pasar esto.</strong> El seguimiento del TRF aparece de inmediato. El reintento completa lo que faltaba en Supabase y conserva una sola fila en Sheets.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T08</small> Doble confirmar o respuesta de registro perdida</span></label>
+              <p><strong>Haz esto.</strong> En la copia de QA, toca Confirmar y registrar dos veces. En otra prueba, simula que se pierde la respuesta después de que Sheets guardó la fila. Usa Verificar registro en lugar de empezar otro envío.</p>
+              <p><strong>Debe pasar esto.</strong> Hay un solo TRF, una fila en Sheets y un solo registro de historial por cuenta y código. El mismo intento mantiene su código durante el reintento.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>T09</small> Importes y medios de pago</span></label>
+              <p><strong>Haz esto.</strong> En Pruebas_Solicitudes, busca las filas DEMO de 99,99 USD y 100 USD. Márcalas y elige Pruebas Express → Ejecutar filas marcadas. Abre Vista previa en cada fila. Después, en QA, prueba monto vacío, cero, reglas que coinciden y ausencia de regla. <a href="https://github.com/Diego-Poblete/transferenciaswebmobile/blob/main/OPERACION.md#ejecuta-solicitudes-ficticias">Guía de la planilla</a></p>
+              <p><strong>Debe pasar esto.</strong> Aparece DEMO-USD-BAJO para 99,99 y DEMO-USD-ALTO para 100. Si dos reglas coinciden gana la de menor número de prioridad. Un monto inválido queda bloqueado. Un caso sin cuenta indica cómo contactar a operaciones.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="seguimiento" class="card glass-surface qa-group">
+          <summary><h2>7. Enlaces privados, comprobantes y avisos <small>· 5 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>E01</small> Enlace privado en sesión e invitado</span></label>
+              <p><strong>Haz esto.</strong> Abre el enlace completo del TRF ficticio en una sesión A y en una ventana privada. Luego abre la misma URL dejando solo el código TRF dentro de la aplicación.</p>
+              <p><strong>Debe pasar esto.</strong> El enlace completo muestra el seguimiento en ambos casos. Con solo el código, aparece recuperación de acceso y quedan ocultos importes y datos del destinatario.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>E02</small> Recuperar acceso al seguimiento</span></label>
+              <p><strong>Haz esto.</strong> Desde Seguir envío, escribe el TRF de QA. Solicita recuperación primero con un correo de prueba que no coincide y luego con el correo real de prueba que se registró. Espera al activador de Apps Script.</p>
+              <p><strong>Debe pasar esto.</strong> La pantalla usa un mensaje general. Solo el buzón asociado a la solicitud recibe el enlace. El enlace temporal funciona durante su vigencia y se invalida cuando vence o recibe un reemplazo.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>E03</small> Comprobante admitido y rechazado</span></label>
+              <p><strong>Haz esto.</strong> En la copia de QA, abre el enlace privado. Sube un PDF pequeño creado con el texto Comprobante ficticio QA. En otra solicitud prueba archivos JPG o PNG y verifica que el formulario rechace formatos ajenos o un archivo de más de 3 MB.</p>
+              <p><strong>Debe pasar esto.</strong> Un archivo válido llega a Drive y aparece en Comprobantes y Solicitudes. Un archivo inválido queda fuera de Drive y el usuario puede corregirlo.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>E04</small> Pago, estado final y voucher</span></label>
+              <p><strong>Haz esto.</strong> Con Angel, solo en la copia de QA, comprueba el abono simulado y cambia las etapas. Registra el monto final si el backend lo exige. En el cliente, pulsa Actualizar estado y descarga el voucher.</p>
+              <p><strong>Debe pasar esto.</strong> El flujo muestra las tres etapas en orden y oculta los datos de pago al avanzar. El PDF corresponde al TRF y muestra lo solicitado y lo enviado.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>E05</small> Permisos y avisos</span></label>
+              <p><strong>Haz esto.</strong> Desde la copia de QA, comprueba que solo el operador autorizado pueda abrir el comprobante en Drive. Revisa los correos del remitente, la recuperación y el resumen de Angel según la versión desplegada de Apps Script.</p>
+              <p><strong>Debe pasar esto.</strong> Los mensajes llegan a los buzones previstos. Las carpetas de comprobantes siguen restringidas y los enlaces de WhatsApp preparan el TRF correcto.</p>
+            </li>
+          </ol>
+        </details>
+        <details id="dominio" class="card glass-surface qa-group">
+          <summary><h2>8. Antes y después de cambiar de dominio <small>· 5 pruebas</small></h2></summary>
+          <ol class="qa-cases" role="list">
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>D01</small> Preparar el sitio y registrar el retorno</span></label>
+              <p><strong>Haz esto.</strong> Abre el nuevo sitio en HTTPS, comprueba su versión y agrega esa dirección exacta a Supabase → Authentication → URL Configuration. Actualiza el origen autorizado de Google si ofrecerás ese acceso.</p>
+              <p><strong>Debe pasar esto.</strong> Las páginas y el diagnóstico cargan en el dominio nuevo. Las confirmaciones, recuperaciones y Google vuelven exactamente a la dirección nueva.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>D02</small> Abrir cuentas existentes</span></label>
+              <p><strong>Haz esto.</strong> Desde el nuevo dominio, entra con A y B. Compara perfil, agenda e historial con los datos que guardaste antes. Repite en Safari y Chrome.</p>
+              <p><strong>Debe pasar esto.</strong> La cuenta pide iniciar sesión en la nueva dirección y conserva sus datos de Supabase. Cada cuenta sigue viendo solo sus registros.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>D03</small> Los enlaces enviados siguen sirviendo</span></label>
+              <p><strong>Haz esto.</strong> Abre un enlace privado de prueba guardado antes del cambio y uno nuevo enviado después. Si instalaste redirección, comprueba en navegador que llegue al seguimiento privado. Revisa la URL de retorno de los correos de Apps Script.</p>
+              <p><strong>Debe pasar esto.</strong> Ambos enlaces llegan a su solicitud de QA. El enlace nuevo usa el dominio previsto. El código sin clave sigue mostrando solo recuperación.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>D04</small> Corregir o solicitar el borrado de datos</span></label>
+              <p><strong>Haz esto.</strong> Revisa Mis datos y la opción de borrar destinatarios. Comprueba con Angel qué canal recibirá solicitudes de corrección o borrado de la cuenta cuando alguien lo pida. Deja documentado cómo responder.</p>
+              <p><strong>Debe pasar esto.</strong> Los datos opcionales se pueden corregir o quitar, y el procedimiento distingue los datos de la cuenta de los registros operativos con reglas de conservación.</p>
+            </li>
+            <li class="qa-case">
+              <label class="qa-case-label"><input type="checkbox"><span><small>D05</small> Evidencia y vuelta atrás</span></label>
+              <p><strong>Haz esto.</strong> Anota la versión web, la versión de la API, la configuración de cada proveedor y el resultado de las pruebas. Guarda la versión de alojamiento anterior. Revisa que Analytics, si está activo, excluya correos, documentos, claves y enlaces privados.</p>
+              <p><strong>Debe pasar esto.</strong> Puedes identificar los componentes probados y volver a la versión anterior si falla el cambio. La evidencia y las métricas excluyen datos privados.</p>
+            </li>
+          </ol>
+        </details>
+      <section class="card glass-surface qa-ending" aria-labelledby="qa-done">
+        <h2 id="qa-done">Cuándo estás listo para cambiar de dominio</h2>
+        <p>Antes de anunciar el cambio, comprueba el registro y el inicio de sesión, el envío como invitado, la recuperación ofrecida a los clientes, el aislamiento entre A y B, el enlace privado y el reintento sin duplicar solicitudes. Repite estos casos en Safari iOS y Chrome Android. Tras el cambio, repite los casos D01 a D03 con el dominio nuevo.</p>
+        <p>Por cada falla, guarda el código de prueba, navegador y versión, qué tocaste, qué viste y qué esperabas. Si adjuntas una captura, oculta correos reales, documentos, números de cuenta, contraseñas y enlaces privados.</p>
+        <p>Ejemplo de registro <code>S04 · Safari iPhone · Falla · Recargué en el Paso 2 y volvió a la portada · Esperaba conservar la sesión</code>.</p>
+        <p>Si un caso depende de un proveedor que no vas a ofrecer, anótalo como <strong>No aplica</strong>. Si el proveedor se anunciará a los clientes y todavía no se puede probar, déjalo <strong>Pendiente</strong>.</p>
+      </section>
+    </main>
+    <footer class="site-version">Transferencias Express · 46 casos de prueba</footer>
+  </div>
+</body>
+</html>
