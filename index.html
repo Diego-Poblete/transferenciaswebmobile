@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.11.29.3">
-  <script defer src="app.js?v=2026.11.29.3"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.11.29.7">
+  <script defer src="app.js?v=2026.11.29.7"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -42,7 +42,9 @@
         <p id="preview-help">Ejemplo de pantalla con datos ficticios. Para comparar reglas y tramos, abre los enlaces de la columna Vista previa en la hoja de pruebas.</p>
         <label class="field" for="preview-screen">Pantalla</label>
         <div class="preview-picker">
-          <select id="preview-screen" class="glass-input" aria-describedby="preview-help"></select>
+          <span class="select-wrap">
+            <select id="preview-screen" class="glass-input" aria-describedby="preview-help"></select>
+          </span>
           <button id="preview-open" class="button btn-amber-glow" type="button" aria-label="Ver pantalla de prueba">Ver</button>
         </div>
       </section>
@@ -62,6 +64,14 @@
               <h1 id="sender-title" tabindex="-1">Tus datos personales</h1>
               <p>Usaremos tu WhatsApp para coordinar el pago y tu correo para confirmar el envío.</p>
             </header>
+            <section id="saved-profile" class="card glass-surface profile-card" aria-labelledby="saved-profile-title" hidden>
+              <h2 id="saved-profile-title">Datos guardados en este navegador</h2>
+              <div class="review-actions">
+                <button id="reuse-profile" class="button btn-glass-secondary" type="button" aria-haspopup="dialog">Usar datos guardados</button>
+                <button id="forget-profile" class="button btn-glass-secondary" type="button">Eliminar datos guardados</button>
+              </div>
+            </section>
+            <p id="saved-profile-status" class="profile-status" role="status"></p>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo
                 <input id="sender-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-remitente name" maxlength="120" required>
@@ -134,7 +144,9 @@
             </p>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Medio de pago
-                <select id="origin-bank" class="glass-input" required><option value="">Selecciona tu medio de pago</option></select>
+                <span class="select-wrap">
+                  <select id="origin-bank" class="glass-input" required><option value="">Selecciona tu medio de pago</option></select>
+                </span>
               </label>
               <label class="field">Nombre y apellido tal como aparecen en el medio de pago
                 <input id="payer-name" class="glass-input" type="text" autocomplete="section-pagador name" maxlength="120" required>
@@ -161,11 +173,20 @@
               <label class="field"><span id="recipient-document-label">Documento de identidad del titular</span>
                 <input id="recipient-document" class="glass-input text-base min-h-[48px]" type="text" maxlength="50" required>
               </label>
-              <label class="field" id="recipient-bank-other-field">Banco de destino
-                <input id="recipient-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" required>
+              <label class="field" id="recipient-bank-picker-field" hidden>Banco o entidad de destino
+                <span class="select-wrap">
+                  <select id="recipient-bank-picker" class="glass-input text-base min-h-[48px]" required disabled>
+                    <option value="">Selecciona el banco o entidad</option>
+                  </select>
+                </span>
+              </label>
+              <label class="field" id="recipient-bank-other-field" hidden>Nombre del banco o entidad
+                <input id="recipient-bank" class="glass-input text-base min-h-[48px]" type="text" maxlength="120" required disabled>
               </label>
               <label class="field" id="recipient-bank-ve-field" hidden>Banco de destino
-                <select id="recipient-bank-ve" class="glass-input" required disabled><option value="">Selecciona el banco y su código</option></select>
+                <span class="select-wrap">
+                  <select id="recipient-bank-ve" class="glass-input" required disabled><option value="">Selecciona el banco y su código</option></select>
+                </span>
               </label>
               <fieldset class="account-fieldset">
                 <legend id="account-type-legend">Tipo de cuenta</legend>
@@ -207,6 +228,32 @@
           <button id="review-cancel" type="button" class="button btn-glass-secondary">Volver</button>
           <button id="review-confirm" type="button" class="button btn-amber-glow">Confirmar y registrar</button>
         </div>
+        <section class="review-profile" aria-label="Guardar datos para otra solicitud">
+          <button id="remember-profile" type="button" class="button btn-glass-secondary" aria-haspopup="dialog">Guardar datos para otra solicitud</button>
+          <p id="review-profile-status" class="profile-status" role="status"></p>
+        </section>
+      </dialog>
+      <dialog id="profile-dialog" class="glass-modal order-review" aria-labelledby="profile-dialog-title" aria-describedby="profile-dialog-description">
+        <h2 id="profile-dialog-title" tabindex="-1"></h2>
+        <p id="profile-dialog-description"></p>
+        <ul id="profile-save-details" class="profile-details">
+          <li>Remitente: nombre, nacionalidad, correo y WhatsApp.</li>
+          <li>Destinatario: nombre, banco si está en el listado y tipo de cuenta.</li>
+          <li>Transferencia: países y medio de pago.</li>
+        </ul>
+        <form id="profile-form" class="field-stack" method="dialog" autocomplete="off">
+          <label class="field" for="profile-passphrase">Clave del perfil
+            <input id="profile-passphrase" class="glass-input" type="password" minlength="12" maxlength="200" required>
+          </label>
+          <label id="profile-repeat-label" class="field" for="profile-repeat">Repite la clave
+            <input id="profile-repeat" class="glass-input" type="password" minlength="12" maxlength="200" autocomplete="new-password">
+          </label>
+          <p id="profile-dialog-status" class="profile-status" role="status"></p>
+          <div class="review-actions">
+            <button id="profile-cancel" type="button" class="button btn-glass-secondary">Cancelar</button>
+            <button id="profile-submit" type="submit" class="button btn-amber-glow"></button>
+          </div>
+        </form>
       </dialog>
       <section id="saved-tracking" class="card glass-surface saved-tracking" aria-labelledby="saved-tracking-title" hidden>
         <h2 id="saved-tracking-title">Tu solicitud guardada</h2>
@@ -236,15 +283,31 @@
               <div><p id="tracking-origin-label" class="summary-label">Monto enviado</p><p id="tracking-origin" class="summary-value"></p></div>
               <div><p id="tracking-destination-label" class="summary-label">Monto a recibir</p><p id="tracking-destination" class="summary-value"></p></div>
             </div>
-            <div class="tracking-actions">
+            <div class="tracking-actions" id="tracking-actions">
               <button type="button" id="copy-link" class="button button-secondary btn-glass-secondary min-h-[48px]">Copiar enlace</button>
               <button type="button" id="refresh" class="button button-secondary btn-glass-secondary min-h-[48px]">
-                <span class="refresh-icon" aria-hidden="true">⟳</span> Actualizar estado
+                <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M20 12a8 8 0 1 1-2.35-5.66L21 9M21 4v5h-5"/>
+                </svg>
+                Actualizar estado
               </button>
             </div>
             <p id="tracking-message" class="tracking-message" role="status" hidden></p>
             <button id="save-tracking" class="button btn-glass-secondary" type="button" hidden>Recordar en este dispositivo</button>
           </div>
+
+          <section id="tracking-access" class="card glass-surface tracking-access field-stack" aria-labelledby="tracking-access-title" hidden>
+            <h2 id="tracking-access-title" tabindex="-1">Recupera tu enlace privado</h2>
+            <p id="tracking-access-help">Ingresa el correo del remitente que usaste al registrar la solicitud. El enlace nuevo dura 24 horas.</p>
+            <form id="tracking-recovery-form" class="field-stack" aria-describedby="tracking-access-help">
+              <label class="field" for="tracking-recovery-email">Correo del remitente
+                <input id="tracking-recovery-email" class="glass-input" type="email" autocomplete="section-seguimiento email"
+                  maxlength="254" autocapitalize="none" spellcheck="false" required>
+              </label>
+              <button id="tracking-recovery-submit" class="button btn-amber-glow" type="submit">Enviar enlace por correo</button>
+              <p id="tracking-recovery-status" class="tracking-message" role="status"></p>
+            </form>
+          </section>
 
           <section id="deposit-card" class="card glass-surface rounded-2xl deposit-card" aria-labelledby="deposit-title" hidden>
             <div class="deposit-header">
@@ -277,7 +340,7 @@
                 <p id="receipt-help">JPG, PNG o PDF de hasta 3 MB.</p>
                 <button id="receipt-submit" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Subir comprobante</button>
               </form>
-              <p id="receipt-link-hint" hidden>Abre el enlace original de la solicitud para subir un archivo.</p>
+              <p id="receipt-link-hint" hidden>Para esta solicitud, envía el comprobante al operador por WhatsApp.</p>
               <a id="receipt-whatsapp" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/56956546097"
                 target="_blank" rel="noopener noreferrer">Enviar comprobante por WhatsApp</a>
               <p id="receipt-message" class="tracking-message" role="status" hidden></p>
@@ -343,7 +406,7 @@
       </section>
       <noscript><p class="notice">Activa JavaScript para cotizar y consultar tus transferencias.</p></noscript>
     </main>
-    <footer class="site-version">Versión web 2026.11.29.3</footer>
+    <footer class="site-version">Versión web 2026.11.29.7</footer>
   </div>
 </body>
 </html>

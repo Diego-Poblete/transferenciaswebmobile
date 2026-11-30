@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.29.3";
+const WEB_RELEASE = "2026.11.29.7";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -51,9 +51,17 @@ const TEST_RESULTS = Object.freeze({
   INVALID_REQUEST: "Solicitud rechazada por validación",
   ERROR_PRUEBA: "Error al evaluar el caso"
 });
-const TEST_METHODS = Object.freeze({
-  banco: "Transferencia bancaria", zelle: "Zelle", bofa: "Transferencia BofA", otro: "Otro medio de pago"
+const PAYMENT_METHOD_EXAMPLES = Object.freeze({
+  CL: [["cuentarut", "Transferencia desde CuentaRUT"]],
+  US: [["zelle", "Zelle"], ["bofa", "Transferencia BofA"], ["ach", "ACH"], ["wire", "Wire doméstico"]],
+  VE: [["pagomovil", "Pago Móvil"]],
+  CO: [["breb", "Bre-B"], ["nequi", "Nequi"], ["daviplata", "DaviPlata"]],
+  PE: [["cci", "Transferencia interbancaria (CCI)"], ["yape", "Yape"], ["plin", "Plin"]],
+  BR: [["pix", "Pix"], ["ted", "Transferencia TED"]]
 });
+const TEST_METHODS = Object.freeze(Object.fromEntries([
+  ["banco", "Transferencia bancaria"], ["otro", "Otro medio de pago"], ...Object.values(PAYMENT_METHOD_EXAMPLES).flat()
+]));
 const TEST_VALIDATION = Object.freeze({
   CUENTA_VE: "La cuenta debe tener 20 dígitos y comenzar con el código del banco.",
   PAGO_MOVIL_VE: "El teléfono asociado a Pago Móvil debe tener formato venezolano."
@@ -68,7 +76,7 @@ const PREVIEW_SCREENS = {
   revision: { label: "Revisión de la solicitud", step: 2, review: true },
   "cuenta-pago": { label: "Datos para pagar", stage: 0 },
   "sin-cuenta": { label: "Pago sin cuenta asignada", stage: 0 },
-  "enlace-publico": { label: "Consulta solo por ID", stage: 0 },
+  "enlace-publico": { label: "Recuperar enlace privado" },
   "comprobante-recibido": { label: "Comprobante en revisión", stage: 0 },
   "pago-confirmado": { label: "Pago confirmado", stage: 1 },
   "transferencia-enviada": { label: "Transferencia lista", stage: 2 },
@@ -94,11 +102,24 @@ const BANKS_VE = [
   ["0175", "Banco Digital de los Trabajadores"], ["0177", "BANFANB"], ["0178", "N58"],
   ["0191", "Banco Nacional de Crédito"], ["0601", "Instituto Municipal de Crédito Popular"]
 ];
+const RECIPIENT_BANKS = Object.freeze({
+  CL: ["BancoEstado", "Banco de Chile", "Banco Santander Chile", "Bci", "Scotiabank Chile", "Banco Itaú Chile", "Banco Falabella", "Banco BICE", "Banco Internacional", "Banco Ripley"],
+  US: ["JPMorgan Chase", "Bank of America", "Wells Fargo", "Citibank", "U.S. Bank", "PNC Bank", "Capital One"],
+  CO: ["Bancolombia", "Banco de Bogotá", "Davivienda", "BBVA Colombia", "Banco Caja Social", "Nu Colombia", "MOVii"],
+  PE: ["BCP · Banco de Crédito del Perú", "BBVA Perú", "Interbank", "Scotiabank Perú", "Banco de la Nación", "BanBif", "Banco Falabella", "Mibanco"],
+  BR: ["Banco do Brasil", "Caixa Econômica Federal", "Itaú Unibanco", "Bradesco", "Santander Brasil", "Banco Inter", "Nubank (Nu Pagamentos)"]
+});
+const CUSTOM_BANK = "custom";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
 const LAST_TRACKING_KEY = "transferencias-express:saved-tracking:v1";
 const PHONE_COUNTRY_KEY = "transferencias-express:phone-country:v1";
 const WIZARD_DRAFT_KEY = "transferencias-express:wizard-draft:v1";
+const SAVED_PROFILE_KEY = "transferencias-express:saved-profile:v1";
+const PROFILE_TTL = 30 * 86400000;
+const PROFILE_TEXT_FIELDS = [
+  "sender-name", "sender-nationality", "sender-email", "sender-phone", "recipient-name"
+];
 const DRAFT_FIELDS = [
   "sender-name", "sender-document", "sender-nationality", "sender-email", "sender-phone",
   "phone-country", "origin", "destination", "amount", "origin-bank", "payer-name", "payer-email",
@@ -158,6 +179,7 @@ let draftPaymentMethod = "";
 let restoringReview = false;
 let trackingId = "";
 let trackingRequest = null;
+let trackingRecoveryRequest = null;
 let voucherRequest = null;
 let trackingReceiptToken = "";
 let receiptRequest = null;
@@ -180,6 +202,8 @@ let suggestedPhoneCountry = previewMode ? "CL" : "US";
 let phonePrefixEdited = false;
 let settingsUntil = 0;
 let settingsRequest = null;
+let profileMode = "";
+let previewProfile = null;
 const sentDiagnostics = new Map();
 
 function readTestPreview() {
@@ -329,8 +353,7 @@ function setPreviewScreen(screen) {
 function previewRecord() {
   const stage = PREVIEW_SCREENS[previewScreen].stage;
   if (stage === undefined || (testPreview?.outcome && !["ASIGNADA", "SIN_CUENTA"].includes(testPreview.outcome))) return null;
-  const showAccount = stage === 0 && testPreview?.outcome !== "SIN_CUENTA" &&
-    !["sin-cuenta", "enlace-publico"].includes(previewScreen);
+  const showAccount = stage === 0 && testPreview?.outcome !== "SIN_CUENTA" && previewScreen !== "sin-cuenta";
   const accountId = testPreview?.rule?.id ?? testPreview?.code;
   const account = accountId ? {
     ...PREVIEW_ACCOUNT, id: accountId, alias: `Cuenta ficticia · ${accountId}`,
@@ -347,8 +370,7 @@ function previewRecord() {
     ...(stage === STAGES.length - 1 ? { voucherDisponible: true, montoFinal: testPreview?.receive ?? 249500 } : {}),
     comprobanteHabilitado: true, comprobanteFormato: 2,
     comprobanteRecibido: previewScreen === "comprobante-recibido" || stage > 0,
-    depositAccount: showAccount ? account : null,
-    ...(previewScreen === "enlace-publico" ? { depositAccess: "original-link" } : {})
+    depositAccount: showAccount ? account : null
   };
 }
 
@@ -430,8 +452,8 @@ function fillPreviewWizard() {
     destinationSelect.value = Object.keys(COUNTRIES).find((code) => COUNTRIES[code].currency === testPreview.destination);
     if (testPreview.amount > 0) amountInput.value = amountFormats[testPreview.origin].format(testPreview.amount);
     updateCountryLabels();
-    updateAccountField();
   }
+  updateAccountField(true);
 }
 
 function installGlassMotion() {
@@ -533,8 +555,9 @@ async function suggestPhonePrefix() {
 
 function updatePaymentMethods() {
   const select = $("origin-bank");
-  const methods = [...new Set([...(siteSettings.paymentMethods.TODOS || [DEFAULT_PAYMENT_METHOD]),
-    ...(siteSettings.paymentMethods[originSelect.value] || [])])];
+  const origin = originSelect.value;
+  const methods = previewMode ? [DEFAULT_PAYMENT_METHOD, ...(PAYMENT_METHOD_EXAMPLES[origin] || []).map(([, name]) => name)] :
+    [...new Set([...(siteSettings.paymentMethods.TODOS || [DEFAULT_PAYMENT_METHOD]), ...(siteSettings.paymentMethods[origin] || [])])];
   const selected = select.value || draftPaymentMethod;
   if (Array.from(select.options).slice(1).map((option) => option.value).join("\n") !== methods.join("\n")) {
     select.replaceChildren(new Option("Selecciona tu medio de pago", ""), ...methods.map((method) => new Option(method, method)));
@@ -901,15 +924,34 @@ function selectedAccountType() {
   return wizard.querySelector(`input[name="${group}"]:checked`).value;
 }
 
-function updateAccountField() {
+function updateRecipientBankPicker(restore = false) {
+  const country = destinationSelect.value;
+  const picker = $("recipient-bank-picker");
+  const bank = $("recipient-bank");
+  const banks = RECIPIENT_BANKS[country] || [];
+  if (picker.dataset.country !== country) {
+    picker.replaceChildren(new Option("Selecciona el banco o entidad", ""),
+      ...banks.map((name) => new Option(name, name)), new Option("Otro banco o entidad", CUSTOM_BANK));
+    picker.dataset.country = country;
+    if (!restore) bank.value = "";
+  }
+  if (restore) {
+    const saved = bank.value.trim();
+    picker.value = banks.includes(saved) ? saved : saved ? CUSTOM_BANK : "";
+  }
+  const ve = country === "VE";
+  const custom = !ve && picker.value === CUSTOM_BANK;
+  $("recipient-bank-picker-field").hidden = picker.disabled = ve;
+  $("recipient-bank-other-field").hidden = bank.disabled = !custom;
+  $("recipient-bank-ve-field").hidden = $("recipient-bank-ve").disabled = !ve;
+}
+
+function updateAccountField(restoreBank = false) {
   const ve = destinationSelect.value === "VE";
   const type = selectedAccountType();
   const isWallet = type === WALLET_TYPE;
   const isMobile = type === PAYMENT_MOBILE_VE;
-  $("recipient-bank-other-field").hidden = ve;
-  $("recipient-bank").disabled = ve;
-  $("recipient-bank-ve-field").hidden = !ve;
-  $("recipient-bank-ve").disabled = !ve;
+  updateRecipientBankPicker(restoreBank);
   $("account-options-global").hidden = ve;
   $("account-options-ve").hidden = !ve;
   $("recipient-document-label").textContent = ve ? "Cédula o RIF del titular" : "Documento de identidad del titular";
@@ -941,6 +983,7 @@ function showStep(index, focus = true) {
   $("back").hidden = step === 0;
   $("next").textContent = step === panels.length - 1 ? "Revisar solicitud" : "Continuar";
   const heading = panels[step].querySelector("h1");
+  if (step === 0) updateSavedProfile();
   if (focus) focusHeading(heading);
   if (!wizard.hidden && focus) {
     if (previewMode) setPreviewScreen(WIZARD_VIEWS[step]);
@@ -1011,6 +1054,7 @@ function openReview() {
     return section;
   }));
   const dialog = $("review-dialog");
+  showProfileStatus("review-profile-status", "");
   dialog.returnValue = "";
   dialog.showModal();
   $("review-title").focus();
@@ -1099,20 +1143,21 @@ function sameQuote(current, accepted) {
     current.day === accepted.day && current.rate === accepted.rate && current.commissionPercent === (accepted.commissionPercent ?? 0));
 }
 
+function postTrackingAction(payload, timeout, controller) {
+  return fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
+    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload), credentials: "omit", redirect: "follow", cache: "no-store"
+  }, timeout, controller);
+}
+
 function confirmedRegistration(result, attempt) {
   return result?.ok === true && result.id === attempt.id && validTracking(result);
 }
 
 async function lookupRegistration(attempt) {
-  const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
-  url.searchParams.set("id", attempt.id);
-  url.searchParams.set("depositToken", attempt.receiptToken);
   try {
-    const result = await fetchJson(url, { cache: "no-store", credentials: "omit", redirect: "follow" }, 8000);
-    // A public lookup can find another customer's order if the short ID collided.
-    // These fields are only present when Apps Script accepts the original link token.
-    const privateAccess = result?.depositAccount || /^[1-9]\d{6,14}$/.test(result?.operatorWhatsapp ?? "");
-    return privateAccess && confirmedRegistration(result, attempt) ? result : null;
+    const result = await postTrackingAction({ action: "lookupTracking", id: attempt.id, receiptToken: attempt.receiptToken }, 8000);
+    return confirmedRegistration(result, attempt) ? result : null;
   } catch {
     return null;
   }
@@ -1129,7 +1174,7 @@ function postRegistration(attempt, timeout) {
 }
 
 function isDefinitiveRegistration(result, attempt) {
-  return confirmedRegistration(result, attempt) || ["ID_CONFLICT", "INVALID_REQUEST"].includes(result?.code) ||
+  return confirmedRegistration(result, attempt) || ["ID_CONFLICT", "INVALID_REQUEST", "TRACKING_ACCESS_REQUIRED"].includes(result?.code) ||
     (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote));
 }
 
@@ -1220,6 +1265,12 @@ async function registerTransfer() {
         showWizardMessage(result.error || "Revisa los datos e intenta nuevamente.");
         return;
       }
+      if (result?.code === "TRACKING_ACCESS_REQUIRED") {
+        const id = pendingAttempt.id;
+        resetWizard();
+        openTracking(id);
+        return;
+      }
       throw new Error("Registro sin confirmación");
     }
     pendingAttempt = null;
@@ -1250,6 +1301,10 @@ function updateLocation(id = "", receiptToken = "") {
   else url.searchParams.delete("id");
   url.hash = receiptToken ? "comprobante=" + receiptToken : "";
   history.replaceState(null, "", url);
+}
+
+function trackingTokenFromLocation() {
+  return new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
 }
 
 function setLookupOpen(open) {
@@ -1487,9 +1542,7 @@ function renderDeposit(result, completed) {
   const account = result.depositAccount;
   if (!account?.accountNumber || !account.bank || !account.holder || !trackingReceiptToken) {
     if (result.comprobanteRecibido) return;
-    $("deposit-pending").textContent = result.depositAccess === "original-link"
-      ? "Abre el enlace original de la solicitud para ver la cuenta de pago."
-      : "El operador te indicará por WhatsApp dónde realizar el pago.";
+    $("deposit-pending").textContent = "El operador te indicará por WhatsApp dónde realizar el pago.";
     $("deposit-pending").hidden = false;
     return;
   }
@@ -1563,7 +1616,7 @@ function renderPayment(result, completed) {
   receiptFormat = result.comprobanteFormato === 2 ? 2 : 1;
   $("payment-card").hidden = completed !== 1;
   $("receipt-form").hidden = received || !result.comprobanteHabilitado || !trackingReceiptToken;
-  $("receipt-link-hint").hidden = received || !result.comprobanteHabilitado || Boolean(trackingReceiptToken);
+  $("receipt-link-hint").hidden = received || Boolean(result.comprobanteHabilitado);
   $("payment-description").textContent = received
     ? "Comprobante recibido. El operador verificará el abono antes de confirmar el pago."
     : "Cuando hayas hecho el pago, envía el comprobante para que el operador verifique el abono.";
@@ -1643,6 +1696,10 @@ async function submitReceipt(event) {
       renderTracking(result);
       showReceiptMessage();
     } else {
+      if (result?.code === "TRACKING_ACCESS_REQUIRED") {
+        showTrackingAccess();
+        return;
+      }
       if (!["INVALID_REQUEST", "INVALID_RECEIPT_LINK", "PAYMENT_CLOSED"].includes(result?.code)) {
         reportDiagnostic("RECEIPT_ERROR", "seguimiento", performance.now() - started);
       }
@@ -1665,9 +1722,10 @@ async function submitReceipt(event) {
   }
 }
 
-function updateOperatorLinks(phone) {
+function updateOperatorLinks(phone, recovering = false) {
   const digits = /^[1-9]\d{6,14}$/.test(phone) ? phone : CONFIG.OPERATOR_WHATSAPP;
-  const message = `Hola, acabo de registrar la solicitud ${trackingId} en Transferencias Express.`;
+  const message = recovering ? `Hola, necesito ayuda para acceder a la solicitud ${trackingId} en Transferencias Express.` :
+    `Hola, acabo de registrar la solicitud ${trackingId} en Transferencias Express.`;
   const receiptMessage = `Hola, adjunto el comprobante de pago de la solicitud ${trackingId} en Transferencias Express.`;
   $("contact").href = previewMode ? "#preview-controls" : `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
   $("receipt-whatsapp").href = previewMode ? "#preview-controls" : `https://wa.me/${digits}?text=${encodeURIComponent(receiptMessage)}`;
@@ -1704,6 +1762,10 @@ async function downloadVoucher() {
       body: JSON.stringify({ action: "downloadVoucher", id, receiptToken: trackingReceiptToken })
     }, 30000, controller);
     if (voucherRequest !== controller) return;
+    if (result?.code === "INVALID_VOUCHER_LINK") {
+      showTrackingAccess();
+      return;
+    }
     if (result?.ok !== true || result.id !== id || typeof result.data !== "string" ||
         !result.data.startsWith("JVBERi0") || result.data.length > 4 * 1024 * 1024) {
       showVoucherMessage(result?.error || "No pudimos preparar el voucher. Vuelve a intentarlo.");
@@ -1729,25 +1791,100 @@ async function downloadVoucher() {
   }
 }
 
-function openTracking(id, record = null, receiptToken = "") {
-  trackingRequest?.abort();
-  trackingRequest = null;
+function hideTrackingDetails() {
   resetReceiptForm();
   resetDeposit();
   resetTrackingTimeline();
   cancelVoucherDownload();
+  $("tracking-amounts").hidden = true;
+  $("tracking-origin").textContent = "";
+  $("tracking-destination").textContent = "";
+  $("tracking-details").hidden = true;
+  $("download-voucher").hidden = true;
+  $("contact").hidden = true;
+  $("save-tracking").hidden = true;
+  $("copy-link").disabled = true;
+}
+
+function resetTrackingRecovery() {
+  trackingRecoveryRequest?.abort();
+  trackingRecoveryRequest = null;
+  $("tracking-access").hidden = true;
+  $("tracking-recovery-form").reset();
+  $("tracking-recovery-submit").disabled = false;
+  showTrackingRecoveryStatus();
+}
+
+function showTrackingRecoveryStatus(message = "", error = false) {
+  const status = $("tracking-recovery-status");
+  status.textContent = message;
+  status.dataset.error = String(error);
+}
+
+function showTrackingAccess() {
+  const expiredOrInvalid = Boolean(trackingReceiptToken);
+  trackingReceiptToken = "";
+  hideTrackingDetails();
+  trackedStatus = "";
+  updateLocation(trackingId);
+  updateOperatorLinks("", true);
+  $("tracking-actions").hidden = true;
+  $("tracking-access").hidden = false;
+  $("contact").hidden = false;
+  showTrackingMessage(expiredOrInvalid ? "El acceso de este enlace ya no está disponible." : "");
+  if (expiredOrInvalid) $("tracking-access-title").focus({ preventScroll: true });
+}
+
+async function recoverTracking(event) {
+  event.preventDefault();
+  if (trackingRecoveryRequest || $("tracking-access").hidden || !ID_PATTERN.test(trackingId)) return;
+  if (previewMode) {
+    showTrackingRecoveryStatus("Prueba realizada. En una solicitud real, el enlace se enviaría al correo del remitente.");
+    return;
+  }
+  const email = $("tracking-recovery-email").value.trim();
+  if (!EMAIL_PATTERN.test(email)) {
+    showTrackingRecoveryStatus("Ingresa el correo electrónico del remitente.", true);
+    return;
+  }
+  const controller = new AbortController();
+  trackingRecoveryRequest = controller;
+  $("tracking-recovery-submit").disabled = true;
+  showTrackingRecoveryStatus("Solicitando enlace…");
+  try {
+    const result = await postTrackingAction({ action: "recoverTracking", id: trackingId, email }, 15000, controller);
+    if (trackingRecoveryRequest !== controller) return;
+    if (result?.ok === true) {
+      $("tracking-recovery-form").reset();
+      showTrackingRecoveryStatus("Si los datos coinciden, recibirás un enlace en unos minutos. Revisa también el correo no deseado.");
+    } else {
+      showTrackingRecoveryStatus(result?.code === "RECOVERY_BUSY" ? "Inténtalo otra vez en unos minutos." :
+        "No pudimos solicitar el enlace. Revisa tu conexión o contacta al operador.", true);
+    }
+  } catch {
+    if (trackingRecoveryRequest === controller) {
+      showTrackingRecoveryStatus("No pudimos solicitar el enlace. Revisa tu conexión e inténtalo otra vez.", true);
+    }
+  } finally {
+    if (trackingRecoveryRequest === controller) {
+      trackingRecoveryRequest = null;
+      $("tracking-recovery-submit").disabled = false;
+    }
+  }
+}
+
+function openTracking(id, record = null, receiptToken = "") {
+  trackingRequest?.abort();
+  trackingRequest = null;
+  resetTrackingRecovery();
+  hideTrackingDetails();
   if (trackingId !== id) trackedStatus = "";
   trackingId = id;
   trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
   wizard.hidden = true;
   $("tracking").hidden = false;
-  $("tracking-amounts").hidden = true;
-  $("tracking-details").hidden = true;
-  $("download-voucher").hidden = true;
-  $("contact").hidden = true;
-  $("save-tracking").hidden = true;
   $("saved-tracking").hidden = true;
-  $("copy-link").disabled = true;
+  $("tracking-actions").hidden = false;
   $("refresh").removeAttribute("aria-busy");
   $("refresh").disabled = !ID_PATTERN.test(id);
   $("tracking-id").textContent = testPreview?.code ?? id;
@@ -1761,6 +1898,10 @@ function openTracking(id, record = null, receiptToken = "") {
     showTrackingMessage("Revisa el código. El formato es TRF-AAAAMMDD-1234.", true);
     return;
   }
+  if (!trackingReceiptToken) {
+    showTrackingAccess();
+    return;
+  }
 
   updateLocation(id, trackingReceiptToken);
   updateOperatorLinks();
@@ -1770,7 +1911,7 @@ function openTracking(id, record = null, receiptToken = "") {
 }
 
 async function refreshTracking(manual = false) {
-  if (receiptRequest) return;
+  if (receiptRequest || !trackingReceiptToken) return;
   if (previewMode) {
     const record = previewRecord();
     if (record) {
@@ -1799,22 +1940,20 @@ async function refreshTracking(manual = false) {
   const started = performance.now();
 
   try {
-    const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
-    url.searchParams.set("id", id);
-    if (trackingReceiptToken) url.searchParams.set("depositToken", trackingReceiptToken);
-    const result = await fetchJson(url, { cache: "no-store", credentials: "omit", redirect: "follow" }, 20000, controller);
+    const result = await postTrackingAction({ action: "lookupTracking", id, receiptToken: trackingReceiptToken }, 20000, controller);
     if (trackingRequest !== controller) return;
     if (result?.ok && result.id === id && validTracking(result)) {
       if (performance.now() - started >= 3000) reportDiagnostic("TRACKING_SLOW", "seguimiento", performance.now() - started);
       if (manual) trackEvent("tracking_refresh", { result: "success" });
       renderTracking(result, manual);
       showTrackingMessage(manual ? "Estado actualizado." : "");
+    } else if (result?.code === "TRACKING_ACCESS_REQUIRED") {
+      if (manual) trackEvent("tracking_refresh", { result: "access_required" });
+      showTrackingAccess();
     } else {
-      if (result?.code !== "NOT_FOUND") reportDiagnostic("TRACKING_ERROR", "seguimiento", performance.now() - started);
-      if (manual) trackEvent("tracking_refresh", { result: result?.code === "NOT_FOUND" ? "not_found" : "error" });
-      showTrackingMessage(result?.code === "NOT_FOUND"
-        ? "No encontramos esa solicitud. Revisa el código e intenta de nuevo."
-        : "No pudimos consultar el estado. Vuelve a intentarlo.", true);
+      reportDiagnostic("TRACKING_ERROR", "seguimiento", performance.now() - started);
+      if (manual) trackEvent("tracking_refresh", { result: "error" });
+      showTrackingMessage("No pudimos consultar el estado. Vuelve a intentarlo.", true);
     }
   } catch {
     if (trackingRequest === controller) {
@@ -1887,7 +2026,7 @@ function showSavedTracking() {
 }
 
 function rememberTracking() {
-  if (previewMode || !ID_PATTERN.test(trackingId)) return;
+  if (previewMode || !trackingReceiptToken || !ID_PATTERN.test(trackingId)) return;
   try {
     localStorage.setItem(LAST_TRACKING_KEY, JSON.stringify({
       id: trackingId, token: trackingReceiptToken, until: Date.now() + 86400000
@@ -1898,7 +2037,197 @@ function rememberTracking() {
   }
 }
 
-function resetWizard() {
+function writeSavedProfile(record) {
+  if (previewMode) previewProfile = record;
+  else if (record) localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify(record));
+  else localStorage.removeItem(SAVED_PROFILE_KEY);
+}
+
+function readSavedProfile() {
+  try {
+    const record = previewMode ? previewProfile : JSON.parse(localStorage.getItem(SAVED_PROFILE_KEY));
+    if (!record || !Number.isSafeInteger(record.until)) return null;
+    if (record.until <= Date.now()) {
+      writeSavedProfile(null);
+      return null;
+    }
+    return /^[A-Za-z0-9+/]{22}==$/.test(record.salt) && /^[A-Za-z0-9+/]{16}$/.test(record.iv) &&
+      typeof record.ciphertext === "string" && record.ciphertext.length <= 8192 ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+function updateSavedProfile() {
+  $("saved-profile").hidden = !readSavedProfile();
+}
+
+function showProfileStatus(id, message, error = false) {
+  const status = $(id);
+  status.dataset.error = String(error);
+  status.textContent = message;
+}
+
+function openProfile(mode) {
+  const saving = mode === "save";
+  const status = saving ? "review-profile-status" : "saved-profile-status";
+  showProfileStatus(status, "");
+  if (!window.crypto?.subtle) {
+    showProfileStatus(status, "Abre la web con HTTPS para usar datos guardados.", true);
+    return;
+  }
+  const saved = readSavedProfile();
+  if (!saving && !saved) {
+    updateSavedProfile();
+    showProfileStatus(status, "Los datos guardados ya no están disponibles.", true);
+    return;
+  }
+  profileMode = mode;
+  $("profile-dialog-title").textContent = saving ? "Guardar datos para otra solicitud" : "Usar datos guardados";
+  $("profile-dialog-description").textContent = saving ?
+    (previewMode ? "Prueba con datos ficticios. Se borran al recargar la vista de prueba. " :
+      "Los datos se cifran en este navegador por 30 días para autocompletar otra solicitud. Puedes eliminarlos cuando quieras. ") +
+    (saved ? "Esto reemplazará los datos guardados. " : "") +
+    "Usa una frase única de al menos 12 caracteres. Si la olvidas, tendrás que guardar los datos de nuevo." :
+    "Ingresa la clave que creaste para cargar los datos." +
+    (formStarted ? " Esto reemplazará el borrador abierto." : "");
+  $("profile-form").reset();
+  $("profile-save-details").hidden = !saving;
+  $("profile-repeat-label").hidden = !saving;
+  $("profile-repeat").disabled = !saving;
+  $("profile-repeat").required = saving;
+  $("profile-passphrase").autocomplete = saving ? "new-password" : "off";
+  $("profile-submit").textContent = saving ? "Guardar en este navegador" : "Cargar datos";
+  showProfileStatus("profile-dialog-status", "");
+  $("profile-dialog").showModal();
+  $("profile-dialog-title").focus();
+}
+
+function closeProfile() {
+  const mode = profileMode;
+  profileMode = "";
+  $("profile-form").reset();
+  $("profile-dialog").close();
+  if (mode === "save" && $("review-dialog").open) $("remember-profile").focus({ preventScroll: true });
+  if (mode === "reuse" && !wizard.hidden) {
+    $($("saved-profile").hidden ? "sender-title" : "reuse-profile").focus({ preventScroll: true });
+  }
+}
+
+function captureProfile() {
+  return {
+    ...Object.fromEntries(PROFILE_TEXT_FIELDS.map((id) => [id, $(id).value.trim()])),
+    prefix: phoneCountrySelect.value,
+    origin: originSelect.value,
+    destination: destinationSelect.value,
+    paymentMethod: $("origin-bank").value,
+    bank: destinationSelect.value === "VE" ? $("recipient-bank-ve").value :
+      (RECIPIENT_BANKS[destinationSelect.value] || []).find((name) => name === $("recipient-bank").value) || "",
+    accountType: selectedAccountType()
+  };
+}
+
+function applyProfile(profile) {
+  resetWizard(false);
+  for (const id of PROFILE_TEXT_FIELDS) {
+    const value = profile[id];
+    const field = $(id);
+    if (typeof value === "string" && value.length <= field.maxLength) field.value = value;
+  }
+  for (const [select, value] of [[originSelect, profile.origin], [destinationSelect, profile.destination],
+    [phoneCountrySelect, profile.prefix]]) {
+    if (Array.from(select.options).some((option) => option.value === value)) select.value = value;
+  }
+  const destination = destinationSelect.value;
+  if (destination === "VE") {
+    if (BANKS_VE.some(([code]) => code === profile.bank)) $("recipient-bank-ve").value = profile.bank;
+  } else if ((RECIPIENT_BANKS[destination] || []).includes(profile.bank)) $("recipient-bank").value = profile.bank;
+  const group = destination === "VE" ? "account-type-ve" : "account-type";
+  const radio = Array.from(wizard.elements.namedItem(group)).find((option) => option.value === profile.accountType);
+  if (radio) radio.checked = true;
+  draftPaymentMethod = typeof profile.paymentMethod === "string" ? profile.paymentMethod.slice(0, 120) : "";
+  $("origin-bank").value = "";
+  updatePaymentMethods();
+  updateCountryLabels();
+  updateAccountField(true);
+  phonePrefixEdited = true;
+  formStarted = true;
+  saveWizardDraft();
+}
+
+async function profileCipher(passphrase, record, usage) {
+  const encoder = new TextEncoder();
+  const decode = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  const subtle = window.crypto.subtle;
+  const secret = await subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await subtle.deriveKey({
+    name: "PBKDF2", hash: "SHA-256", salt: decode(record.salt), iterations: 600000
+  }, secret, { name: "AES-GCM", length: 256 }, false, [usage]);
+  return [key, {
+    name: "AES-GCM", iv: decode(record.iv), additionalData: encoder.encode(SAVED_PROFILE_KEY + ":" + record.until)
+  }];
+}
+
+async function submitProfile(event) {
+  event.preventDefault();
+  const passphrase = $("profile-passphrase").value;
+  const saving = profileMode === "save";
+  const status = "profile-dialog-status";
+  if (passphrase.trim().length < 12) {
+    showProfileStatus(status, "Ingresa una clave de al menos 12 caracteres.", true);
+    return;
+  }
+  if (saving && passphrase !== $("profile-repeat").value) {
+    showProfileStatus(status, "Las dos claves deben coincidir.", true);
+    $("profile-repeat").focus();
+    return;
+  }
+  const submit = $("profile-submit");
+  if (submit.disabled) return;
+  submit.disabled = $("profile-cancel").disabled = true;
+  showProfileStatus(status, saving ? "Guardando datos…" : "Abriendo datos guardados…");
+  try {
+    if (saving) {
+      const encode = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      const record = {
+        until: Date.now() + PROFILE_TTL,
+        salt: encode(window.crypto.getRandomValues(new Uint8Array(16))),
+        iv: encode(window.crypto.getRandomValues(new Uint8Array(12)))
+      };
+      const data = new TextEncoder().encode(JSON.stringify(captureProfile()));
+      const [key, algorithm] = await profileCipher(passphrase, record, "encrypt");
+      record.ciphertext = encode(await window.crypto.subtle.encrypt(algorithm, key, data));
+      writeSavedProfile(record);
+      updateSavedProfile();
+      showProfileStatus("review-profile-status", previewMode ?
+        "Datos de prueba guardados en esta vista." : "Datos guardados por 30 días en este navegador.");
+    } else {
+      const record = readSavedProfile();
+      if (!record) {
+        showProfileStatus(status, "Los datos guardados ya no están disponibles.", true);
+        return;
+      }
+      const [key, algorithm] = await profileCipher(passphrase, record, "decrypt");
+      const bytes = Uint8Array.from(atob(record.ciphertext), (char) => char.charCodeAt(0));
+      const data = await window.crypto.subtle.decrypt(algorithm, key, bytes);
+      const profile = JSON.parse(new TextDecoder().decode(data));
+      if (readSavedProfile()?.ciphertext !== record.ciphertext) {
+        showProfileStatus(status, "Los datos guardados cambiaron o ya no están disponibles.", true);
+        return;
+      }
+      applyProfile(profile);
+      showProfileStatus("saved-profile-status", "Datos cargados. Revisa la información y completa los documentos, el monto y la cuenta de destino.");
+    }
+    closeProfile();
+  } catch {
+    showProfileStatus(status, saving ? "No pudimos guardar los datos en este navegador." :
+      "No pudimos abrir los datos. Comprueba la clave del perfil.", true);
+  } finally {
+    submit.disabled = $("profile-cancel").disabled = false;
+  }
+}
+
+function resetWizard(withPreviewData = previewMode) {
   clearWizardDraft();
   wizard.reset();
   originSelect.value = "CL";
@@ -1910,7 +2239,7 @@ function resetWizard() {
   acceptedQuote = null;
   formStarted = false;
   formSubmitted = false;
-  if (previewMode) fillPreviewWizard();
+  if (withPreviewData) fillPreviewWizard();
   updateAccountField();
   updateCountryLabels();
   updatePaymentMethods();
@@ -1980,7 +2309,7 @@ function restoreWizardDraft() {
   formSubmitted = draft.formSubmitted === true;
   phonePrefixEdited = draft.phonePrefixEdited === true || Boolean($("sender-phone").value);
   updateCountryLabels();
-  updateAccountField();
+  updateAccountField(true);
   showStep(draft.step, false);
   setSubmitting(false);
   if (pendingAttempt) {
@@ -2018,6 +2347,7 @@ function openWizard(reset = false, targetStep = reset ? 0 : step) {
   const resumeFromTracking = !previewMode && !reset && wizard.hidden && !formStarted;
   trackingRequest?.abort();
   trackingRequest = null;
+  resetTrackingRecovery();
   cancelVoucherDownload();
   resetReceiptForm();
   resetDeposit();
@@ -2109,6 +2439,13 @@ amountInput.addEventListener("compositionend", () => {
 });
 wizard.addEventListener("change", (event) => {
   trackFormStart(event);
+  if (event.target.id === "recipient-bank-picker") {
+    const choice = event.target.value;
+    $("recipient-bank").value = choice === CUSTOM_BANK ? "" : choice;
+    clearFieldErrors();
+    updateRecipientBankPicker();
+    if (choice === CUSTOM_BANK) $("recipient-bank").focus();
+  }
   if (event.target === originSelect || event.target.id === "origin-bank") draftPaymentMethod = "";
   if (event.target === originSelect || event.target === destinationSelect) {
     if (event.target === originSelect) {
@@ -2162,6 +2499,26 @@ $("use-sender-data").addEventListener("click", () => {
   saveWizardDraft();
 });
 $("review-cancel").addEventListener("click", () => $("review-dialog").close());
+$("remember-profile").addEventListener("click", () => openProfile("save"));
+$("reuse-profile").addEventListener("click", () => openProfile("reuse"));
+$("forget-profile").addEventListener("click", () => {
+  try {
+    writeSavedProfile(null);
+    updateSavedProfile();
+    $("sender-title").focus({ preventScroll: true });
+    showProfileStatus("saved-profile-status", "Perfil eliminado de este navegador.");
+  } catch {
+    showProfileStatus("saved-profile-status", "No pudimos eliminar los datos guardados.", true);
+  }
+});
+$("profile-form").addEventListener("submit", (event) => void submitProfile(event));
+$("profile-cancel").addEventListener("click", closeProfile);
+$("profile-dialog").addEventListener("cancel", (event) => {
+  if ($("profile-submit").disabled) event.preventDefault();
+});
+$("profile-dialog").addEventListener("close", () => {
+  if (!$("profile-dialog").open && profileMode) closeProfile();
+});
 $("review-confirm").addEventListener("click", () => {
   $("review-dialog").close("confirm");
   void registerTransfer();
@@ -2186,9 +2543,10 @@ $("lookup-form").addEventListener("submit", (event) => {
     return;
   }
   if (previewMode) {
-    showPreview(id === PREVIEW_ID ? "cuenta-pago" : "error-seguimiento");
+    showPreview(id === PREVIEW_ID ? "enlace-publico" : "error-seguimiento");
     return;
   }
+  if (!wizard.hidden) saveWizardDraft();
   trackEvent("search", { search_term: "tracking_code" });
   openTracking(id, null, id === trackingId ? trackingReceiptToken : "");
 });
@@ -2197,6 +2555,7 @@ $("home-link").addEventListener("click", (event) => {
   if (!submitting) openWizard();
 });
 $("refresh").addEventListener("click", () => void refreshTracking(true));
+$("tracking-recovery-form").addEventListener("submit", (event) => void recoverTracking(event));
 $("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
 $("download-voucher").addEventListener("click", () => void downloadVoucher());
@@ -2226,8 +2585,14 @@ for (const id of ["contact", "receipt-whatsapp"]) {
 $("new-request").addEventListener("click", () => openWizard(true));
 window.addEventListener("pagehide", saveWizardDraft);
 window.addEventListener("focus", refreshVisibleQuote);
+window.addEventListener("storage", (event) => {
+  if (!previewMode && (event.key === SAVED_PROFILE_KEY || event.key === null)) updateSavedProfile();
+});
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refreshVisibleQuote();
+  if (document.visibilityState === "visible") {
+    updateSavedProfile();
+    refreshVisibleQuote();
+  }
   else saveWizardDraft();
 });
 setInterval(refreshVisibleQuote, 30000);
@@ -2245,8 +2610,12 @@ if (previewMode) {
   window.addEventListener("unhandledrejection", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
   startAnalytics();
   const directId = pageParams.get("id");
-  const directToken = new URLSearchParams(window.location.hash.slice(1)).get("comprobante") || "";
-  if (directId !== null) openTracking(directId.trim().toUpperCase(), null, directToken);
+  window.addEventListener("hashchange", () => {
+    const id = new URLSearchParams(window.location.search).get("id")?.trim().toUpperCase();
+    const token = trackingTokenFromLocation();
+    if (id && !submitting && (id !== trackingId || token !== trackingReceiptToken)) openTracking(id, null, token);
+  });
+  if (directId !== null) openTracking(directId.trim().toUpperCase(), null, trackingTokenFromLocation());
   else {
     restoreWizardDraft();
     void getSiteSettings();

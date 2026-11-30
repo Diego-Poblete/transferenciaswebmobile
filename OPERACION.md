@@ -4,14 +4,14 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web muestra **Versión web 2026.11.29.2** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.11.29.7** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
 
 ### Cuando haya cambios de API
 
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
-4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.29.1"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
+4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.29.4"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
 5. Ejecuta las filas de prueba después de activar la API. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Ejecuta solicitudes ficticias
@@ -69,7 +69,7 @@ La telemetría registra fecha, código, pantalla, versión y latencia si está d
 | Prioridad | Mejora | Qué medir y cuándo revisarlo |
 | --- | --- | --- |
 | Esta etapa | Comprobaciones externas de disponibilidad del frontend y `?health=1`. Validar el JSON y la versión, incluso si HTTP es 200 | Avisar tras dos fallos consecutivos. Revisar duración de cada interrupción y tiempo hasta la recuperación |
-| Esta etapa | Reducir el acceso a datos del seguimiento. Para solicitudes nuevas, usar un enlace con una clave no adivinable para datos sensibles. Revisar permisos del archivo y de Drive por rol | Antes de ampliar operación, verificar que un código público no revele datos personales y que operadores y colaboradores tengan acceso únicamente a lo necesario |
+| Esta etapa | Validar el seguimiento privado, la recuperación por correo y los permisos de Sheets y Drive por rol | En cada publicación, probar el código sin clave, un enlace original, un enlace recuperado y una solicitud con correo incorrecto |
 | Próxima iteración | Revisar móvil real y las métricas web en percentil 75. Priorizar la pantalla con más fallos y los pasos con más abandono | LCP ≤ 2,5 s, INP ≤ 200 ms, CLS ≤ 0,1. Comparar antes y después de cada publicación y segmentar por móvil. [Core Web Vitals](https://web.dev/articles/vitals) |
 | Próxima iteración | Medir latencia de cotización, registro, tracking y comprobante con métricas de éxitos y errores. Los incidentes muestreados sirven para diagnosticar y las métricas completas para calcular tasas | Revisar semanalmente errores por cada 100 intentos y percentil 95 de latencia. Mantener el avance por paso en GA4 cuando esté activado |
 | Próxima iteración | Rama de pruebas, casos sintéticos en CI y revisión de cambios antes de fusionar. Añadir una prueba de salud posterior a cada despliegue | Revisar regresiones detectadas antes de publicar, fallos por publicación y tiempo para revertir. [Comprobaciones de estado de GitHub](https://docs.github.com/en/pull-requests/reference/status-checks) |

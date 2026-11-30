@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.29.2";
+const API_RELEASE = "2026.11.29.4";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -67,6 +67,14 @@ const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
 const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
+const PAYMENT_METHOD_EXAMPLES = Object.freeze({
+  CL: [["cuentarut", "Transferencia desde CuentaRUT"]],
+  US: [["zelle", "Zelle"], ["bofa", "Transferencia BofA"], ["ach", "ACH"], ["wire", "Wire doméstico"]],
+  VE: [["pagomovil", PAYMENT_MOBILE_VE]],
+  CO: [["breb", "Bre-B"], ["nequi", "Nequi"], ["daviplata", "DaviPlata"]],
+  PE: [["cci", "Transferencia interbancaria (CCI)"], ["yape", "Yape"], ["plin", "Plin"]],
+  BR: [["pix", "Pix"], ["ted", "Transferencia TED"]]
+});
 const BANK_CODES_VE = new Set("0102 0104 0105 0108 0114 0115 0128 0134 0137 0138 0146 0151 0156 0157 0163 0166 0168 0169 0171 0172 0173 0174 0175 0177 0178 0191 0601".split(" "));
 const PAYMENT_ACCOUNT_HEADERS = [
   "ID Regla", "Activa", "Prioridad", "Moneda Origen", "Evaluar Monto En", "Monto Mínimo", "Monto Máximo",
@@ -105,6 +113,17 @@ const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const KEY_PATTERN = /^[a-f0-9]{32}$/;
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const PHONE_PATTERN = /^\+(?:56\d{9}|1\d{10}|(?:58|57)\d{10}|51\d{9}|55\d{10,11})$/;
+const TRACKING_RECOVERY = Object.freeze({
+  QUEUE_KEY: "TRANSFERENCIAS_TRACKING_RECOVERY_QUEUE",
+  LIMIT_KEY: "TRANSFERENCIAS_TRACKING_RECOVERY_LIMIT",
+  QUEUE_SIZE: 40,
+  QUEUE_TTL: 30 * 60000,
+  BATCH_SIZE: 10,
+  TOKEN_TTL: 24 * 3600000,
+  ORDER_COOLDOWN: 10 * 60000,
+  ORDER_MAX_PER_DAY: 3,
+  MAX_PER_DAY: 30
+});
 
 function instalarTriggers() {
   const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
@@ -122,7 +141,9 @@ function instalarTriggers() {
     prepareOperatorsSheet_(spreadsheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
     prepareTestEnvironment_(prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS));
-    prepareCommissionSetting_(prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS));
+    const testSettings = prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS);
+    prepareCommissionSetting_(testSettings);
+    preparePaymentMethodExamples_(testSettings);
     prepareOperationsSheet_(spreadsheet, QA_ACCOUNTS_SHEET_NAME, [...PAYMENT_ACCOUNT_HEADERS, "Medio de pago"]);
     prepareOperationsSheet_(spreadsheet, INCIDENT_SHEET_NAME, INCIDENT_HEADERS);
     backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
@@ -131,11 +152,16 @@ function instalarTriggers() {
     console.info("Carpeta de comprobantes en Drive: " + receiptsFolder.getUrl());
     PropertiesService.getScriptProperties().setProperty(CONFIG.SPREADSHEET_PROPERTY, spreadsheet.getId());
 
-    const installed = ScriptApp.getProjectTriggers().some((trigger) =>
+    const triggers = ScriptApp.getProjectTriggers();
+    const installed = triggers.some((trigger) =>
       trigger.getHandlerFunction() === "onEditInstallable" &&
       trigger.getEventType() === ScriptApp.EventType.ON_EDIT &&
       trigger.getTriggerSourceId() === spreadsheet.getId());
     if (!installed) ScriptApp.newTrigger("onEditInstallable").forSpreadsheet(spreadsheet).onEdit().create();
+    if (!triggers.some((trigger) => trigger.getHandlerFunction() === "procesarRecuperacionesSeguimiento" &&
+        trigger.getEventType() === ScriptApp.EventType.CLOCK)) {
+      ScriptApp.newTrigger("procesarRecuperacionesSeguimiento").timeBased().everyMinutes(5).create();
+    }
   });
 }
 
@@ -144,6 +170,12 @@ function doPost(event) {
   try {
     const { payload, length } = parseRequest_(event);
     if (payload.action === "diagnostic") return json_(receiveDiagnostic_(payload, length));
+    if (payload.action === "lookupTracking" || payload.action === "recoverTracking") {
+      screen = "seguimiento";
+      if (length > 512) return json_(failure_("INVALID_REQUEST", "Revisa los datos ingresados."));
+      return json_(payload.action === "lookupTracking" ? lookupTracking_(payload.id, payload.receiptToken) :
+        enqueueTrackingRecovery_(payload.id, payload.email));
+    }
     if (payload.action === "uploadReceipt") {
       screen = "seguimiento";
       return json_(uploadReceipt_(payload));
@@ -164,6 +196,7 @@ function doPost(event) {
       const existing = withLock_(() => replay_(sheet, payload));
       if (existing) return json_(existing);
     }
+    if (!payload.receiptToken) invalid_("Actualiza la página antes de registrar la solicitud.");
 
     const settings = readOperationalSettings_(sheet.getParent());
     const order = validateOrder_(payload, settings);
@@ -191,19 +224,18 @@ function doPost(event) {
       order.date = new Date();
       order.status = STATUSES[0];
       const note = { requestKey: payload.requestKey };
-      if (payload.receiptToken) {
-        note.receiptTokenHash = receiptTokenHash_(payload.receiptToken);
-        if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
-        try {
-          note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
-            sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
-        } catch {
-          saveServerIncident_(sheet.getParent(), "PAYMENT_RULES_ERROR", "revision");
-        }
+      note.receiptTokenHash = sha256Hex_(payload.receiptToken);
+      if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
+      try {
+        note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
+          sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
+      } catch {
+        saveServerIncident_(sheet.getParent(), "PAYMENT_RULES_ERROR", "revision");
       }
       writeOrder_(sheet, index, order, note);
+      sendInitialTracking_(sheet, index, order, note, payload.receiptToken);
       sendPendingEmails_(sheet, index, order, note);
-      return publicOrder_(order, note, Boolean(note.receiptTokenHash), orderContact_(sheet, index));
+      return publicOrder_(order, note, true, orderContact_(sheet, index));
     }));
   } catch (error) {
     return json_(apiError_(error, screen));
@@ -239,12 +271,8 @@ function doGet(event) {
   if (!ID_PATTERN.test(id)) return json_(failure_("INVALID_REQUEST", "Ingresa un código con el formato TRF-AAAAMMDD-1234."));
 
   try {
-    const sheet = getSheet_();
-    const index = findRow_(sheet, id);
-    if (!index) return json_(failure_("NOT_FOUND", "La solicitud no existe."));
-    const note = readNote_(sheet, index);
-    const privateAccess = hasReceiptAccess_(note, event?.parameter?.depositToken);
-    return json_(publicOrder_(readOrder_(sheet, index), note, privateAccess, privateAccess ? orderContact_(sheet, index) : ""));
+    // Los clientes web anteriores enviaban la clave como depositToken.
+    return json_(lookupTracking_(id, event?.parameter?.depositToken));
   } catch (error) {
     return json_(apiError_(error, "seguimiento"));
   }
@@ -479,8 +507,8 @@ function testPreviewUrl_(input, result, receive, usd, match) {
   const failures = ["SIN_CUENTA", "MEDIO_NO_OFRECIDO", "INVALID_REQUEST", "ERROR_PRUEBA"];
   const resultCode = match ? "ASIGNADA" : result;
   const view = match ? "cuenta-pago" : result === "SIN_CUENTA" ? "sin-cuenta" : "error-seguimiento";
-  const method = [[DEFAULT_PAYMENT_METHOD, "banco"], ["Zelle", "zelle"], ["Transferencia BofA", "bofa"]]
-    .find(([label]) => label === input.method)?.[1] ?? "otro";
+  const method = [["banco", DEFAULT_PAYMENT_METHOD], ...Object.values(PAYMENT_METHOD_EXAMPLES).flat()]
+    .find(([, label]) => label === input.method)?.[0] ?? "otro";
   const params = {
     preview: view, prueba: input.code, origen: input.originCurrency, destino: input.destinationCurrency,
     entorno: input.demo ? "DEMO" : "OPERATIVO", res: resultCode, medio: method,
@@ -666,17 +694,30 @@ function orderContact_(sheet, index) {
 function prepareOperationalSettings_(spreadsheet) {
   const sheet = spreadsheet.getSheetByName(CONFIG.SETTINGS_SHEET_NAME) || spreadsheet.insertSheet(CONFIG.SETTINGS_SHEET_NAME);
   if (!sheet.getLastRow()) {
-    sheet.getRange(1, 1, 5, SETTINGS_HEADERS.length).setValues([
+    sheet.getRange(1, 1, 3, SETTINGS_HEADERS.length).setValues([
       SETTINGS_HEADERS,
       ["MEDIO_PAGO", "TODOS", "", DEFAULT_PAYMENT_METHOD, "SI"],
-      ["MEDIO_PAGO", "US", "", "Zelle", "NO"],
-      ["MEDIO_PAGO", "US", "", "Transferencia BofA", "NO"],
       ["TASA", "CLP", "VES", "", "NO"]
     ]);
     sheet.getRange(1, 1, 1, SETTINGS_HEADERS.length).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
     sheet.setFrozenRows(1);
   }
   prepareCommissionSetting_(sheet);
+  preparePaymentMethodExamples_(sheet);
+}
+
+function preparePaymentMethodExamples_(sheet) {
+  const last = sheet.getLastRow();
+  const current = last > 1 ? sheet.getRange(2, 1, last - 1, SETTINGS_HEADERS.length).getValues() : [];
+  const existing = new Set(current.filter(([type]) => type === "MEDIO_PAGO")
+    .map(([, origin, , method]) => `${origin}:${String(method).trim()}`));
+  const rows = Object.entries(PAYMENT_METHOD_EXAMPLES).flatMap(([country, examples]) => examples
+    .filter(([, method]) => !existing.has(`${country}:${method}`))
+    .map(([, method]) => ["MEDIO_PAGO", country, "", method, "NO"]));
+  if (!rows.length) return;
+  const capacity = sheet.getMaxRows();
+  if (last + rows.length > capacity) sheet.insertRowsAfter(capacity, last + rows.length - capacity);
+  sheet.getRange(last + 1, 1, rows.length, SETTINGS_HEADERS.length).setValues(rows);
 }
 
 function prepareCommissionSetting_(sheet) {
@@ -899,14 +940,104 @@ function backfillReceiptLinks_(orders, receipts, column) {
   });
 }
 
-function receiptTokenHash_(token) {
-  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)
+function sha256Hex_(value) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, value, Utilities.Charset.UTF_8)
     .map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
 }
 
-function hasReceiptAccess_(note, token) {
-  return typeof token === "string" && KEY_PATTERN.test(token) &&
-    Boolean(note.receiptTokenHash) && note.receiptTokenHash === receiptTokenHash_(token);
+function hasTrackingAccess_(note, token) {
+  if (typeof token !== "string" || !KEY_PATTERN.test(token)) return false;
+  const hash = sha256Hex_(token);
+  return note.receiptTokenHash === hash || (note.trackingRecovery?.tokenHash === hash &&
+    note.trackingRecovery.expiresAt > Date.now());
+}
+
+function trackingAccessRequired_() {
+  return failure_("TRACKING_ACCESS_REQUIRED", "Usa tu enlace privado o pide uno nuevo con el correo del remitente.");
+}
+
+function lookupTracking_(id, token) {
+  if (typeof token !== "string" || !KEY_PATTERN.test(token)) return trackingAccessRequired_();
+  const sheet = getSheet_();
+  const index = findRow_(sheet, id);
+  if (!index) return trackingAccessRequired_();
+  const note = readNote_(sheet, index);
+  if (!hasTrackingAccess_(note, token)) return trackingAccessRequired_();
+  return publicOrder_(readOrder_(sheet, index), note, true, orderContact_(sheet, index));
+}
+
+function enqueueTrackingRecovery_(id, email) {
+  if (typeof email !== "string" || email.length > 254 || !EMAIL_PATTERN.test(email.trim())) {
+    return failure_("INVALID_REQUEST", "Ingresa el correo electrónico del remitente.");
+  }
+  const emailHash = sha256Hex_(email.trim().toLowerCase());
+  const props = PropertiesService.getScriptProperties();
+  // Se encola antes de buscar la solicitud para que la respuesta tampoco dependa del envío por Gmail.
+  return withLock_(() => {
+    const now = Date.now();
+    const queue = readTrackingRecoveryQueue_(props, now);
+    if (queue.some((entry) => entry.id === id && entry.emailHash === emailHash)) return { ok: true };
+    if (queue.length >= TRACKING_RECOVERY.QUEUE_SIZE) {
+      return failure_("RECOVERY_BUSY", "Hay varias solicitudes en curso. Intenta en unos minutos.");
+    }
+    queue.push({ id, emailHash, requestedAt: now });
+    props.setProperty(TRACKING_RECOVERY.QUEUE_KEY, JSON.stringify(queue));
+    return { ok: true };
+  });
+}
+
+function readTrackingRecoveryQueue_(props, now) {
+  return JSON.parse(props.getProperty(TRACKING_RECOVERY.QUEUE_KEY) || "[]")
+    .filter((entry) => now - entry.requestedAt < TRACKING_RECOVERY.QUEUE_TTL);
+}
+
+function procesarRecuperacionesSeguimiento() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(TRACKING_RECOVERY.QUEUE_KEY)) return;
+  const sheet = getSheet_();
+  const batch = withLock_(() => {
+    const queue = readTrackingRecoveryQueue_(props, Date.now());
+    const batch = queue.splice(0, TRACKING_RECOVERY.BATCH_SIZE);
+    if (queue.length) props.setProperty(TRACKING_RECOVERY.QUEUE_KEY, JSON.stringify(queue));
+    else props.deleteProperty(TRACKING_RECOVERY.QUEUE_KEY);
+    return batch;
+  });
+  for (const entry of batch) {
+    try {
+      const delivery = withLock_(() => reserveTrackingRecovery_(sheet, props, entry));
+      if (delivery) emailTrackingAccess_(entry.id, delivery.email, delivery.token, true);
+    } catch {
+      saveServerIncident_(sheet.getParent(), "TRACKING_RECOVERY_MAIL_ERROR", "seguimiento");
+    }
+  }
+}
+
+function reserveTrackingRecovery_(sheet, props, entry) {
+  const index = findRow_(sheet, entry.id);
+  if (!index) return null;
+  const order = readOrder_(sheet, index);
+  const email = String(order.senderEmail || "").trim();
+  if (!EMAIL_PATTERN.test(email) || sha256Hex_(email.toLowerCase()) !== entry.emailHash) return null;
+  const note = readNote_(sheet, index);
+  const now = Date.now();
+  const previous = note.trackingRecovery;
+  const sameWindow = now - previous?.dayStart < TRACKING_RECOVERY.TOKEN_TTL;
+  const count = sameWindow ? previous.count : 0;
+  if (now - previous?.lastSentAt < TRACKING_RECOVERY.ORDER_COOLDOWN ||
+      count >= TRACKING_RECOVERY.ORDER_MAX_PER_DAY) return null;
+  const day = Utilities.formatDate(new Date(now), CONFIG.TIME_ZONE, "yyyy-MM-dd");
+  const limit = JSON.parse(props.getProperty(TRACKING_RECOVERY.LIMIT_KEY) || "null");
+  const total = limit?.day === day ? limit.total : 0;
+  if (total >= TRACKING_RECOVERY.MAX_PER_DAY) return null;
+
+  const token = Utilities.getUuid().replace(/-/g, "");
+  note.trackingRecovery = {
+    tokenHash: sha256Hex_(token), expiresAt: now + TRACKING_RECOVERY.TOKEN_TTL,
+    lastSentAt: now, dayStart: sameWindow ? previous.dayStart : now, count: count + 1
+  };
+  props.setProperty(TRACKING_RECOVERY.LIMIT_KEY, JSON.stringify({ day, total: total + 1 }));
+  saveNote_(sheet, index, note);
+  return { email, token };
 }
 
 function uploadReceipt_(payload) {
@@ -917,8 +1048,11 @@ function uploadReceipt_(payload) {
   return withLock_(() => {
     const index = findRow_(sheet, payload.id);
     const note = index ? readNote_(sheet, index) : {};
-    if (!hasReceiptAccess_(note, payload.receiptToken)) {
-      return failure_("INVALID_RECEIPT_LINK", "Usa el enlace original de la solicitud para subir el comprobante.");
+    if (!hasTrackingAccess_(note, payload.receiptToken)) {
+      return trackingAccessRequired_();
+    }
+    if (!note.receiptTokenHash) {
+      return failure_("INVALID_RECEIPT_LINK", "Para esta solicitud, envía el comprobante al operador por WhatsApp.");
     }
     const order = readOrder_(sheet, index);
     if (order.status !== STATUSES[0]) {
@@ -994,10 +1128,13 @@ function replay_(sheet, payload) {
     return failure_("ID_CONFLICT", "El código ya está ocupado.");
   }
 
+  if (!hasTrackingAccess_(note, payload.receiptToken)) return trackingAccessRequired_();
   const order = readOrder_(sheet, index);
+  if (note.receiptTokenHash === sha256Hex_(payload.receiptToken)) {
+    sendInitialTracking_(sheet, index, order, note, payload.receiptToken);
+  }
   sendPendingEmails_(sheet, index, order, note);
-  const privateAccess = hasReceiptAccess_(note, payload.receiptToken);
-  return publicOrder_(order, note, privateAccess, privateAccess ? orderContact_(sheet, index) : "");
+  return publicOrder_(order, note, true, orderContact_(sheet, index));
 }
 
 function readNote_(sheet, index) {
@@ -1072,7 +1209,8 @@ function sheetText_(value) {
   return /^[=+@'\-]/.test(value) ? "'" + value : value;
 }
 
-function publicOrder_(order, note = {}, mayReadDeposit = false, operatorWhatsapp = "") {
+function publicOrder_(order, note, authorized, operatorWhatsapp = "") {
+  if (!authorized) return trackingAccessRequired_();
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
   const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
   const awaitingFinal = order.status === STATUSES[2] && note.requireFinalAmount && (!validFinalAmount_(order) || !note.completedAt);
@@ -1088,14 +1226,11 @@ function publicOrder_(order, note = {}, mayReadDeposit = false, operatorWhatsapp
     ...(order.commissionPercent > 0 ? {
       comisionPorcentaje: order.commissionPercent, comisionMonto: order.commissionAmount, totalDepositar: order.totalDue
     } : {}),
-    ...(mayReadDeposit && voucherReady_(order, note) ? { voucherDisponible: true, montoFinal: order.finalAmount } : {}),
+    ...(voucherReady_(order, note) ? { voucherDisponible: true, montoFinal: order.finalAmount } : {}),
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
-    ...(mayReadDeposit && operatorWhatsapp ? { operatorWhatsapp } : {}),
-    ...(order.status === STATUSES[0] ? {
-      depositAccount: mayReadDeposit ? note.depositAccount ?? null : null,
-      ...(note.depositAccount && !mayReadDeposit ? { depositAccess: "original-link" } : {})
-    } : {}),
+    ...(operatorWhatsapp ? { operatorWhatsapp } : {}),
+    ...(order.status === STATUSES[0] ? { depositAccount: note.depositAccount ?? null } : {}),
     ...(note.receiptTokenHash ? {
       comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2
     } : {})
@@ -1115,13 +1250,13 @@ function voucherReady_(order, note) {
 }
 
 function downloadVoucher_(payload) {
-  const invalidLink = () => failure_("INVALID_VOUCHER_LINK", "Abre el enlace original de la solicitud para descargar el voucher.");
+  const invalidLink = () => failure_("INVALID_VOUCHER_LINK", "Abre el enlace privado de la solicitud para descargar el voucher.");
   if (typeof payload.receiptToken !== "string" || !KEY_PATTERN.test(payload.receiptToken)) return invalidLink();
   const sheet = getSheet_();
   const index = findRow_(sheet, payload.id);
   if (!index) return invalidLink();
   const note = readNote_(sheet, index);
-  if (!hasReceiptAccess_(note, payload.receiptToken)) return invalidLink();
+  if (!hasTrackingAccess_(note, payload.receiptToken)) return invalidLink();
   const order = readOrder_(sheet, index);
   if (!voucherReady_(order, note)) return failure_("VOUCHER_UNAVAILABLE", "El voucher queda disponible al confirmar el envío final.");
   const fileName = `Voucher-${order.id}.pdf`;
@@ -1314,8 +1449,9 @@ function getQuote_(origin, destination, manualRates = {}, demo = false) {
   return { origin, destination, day, rate, source: entry.source, usdRate: entry.rates.USD };
 }
 
-function trackingUrl_(id) {
-  return `${CONFIG.PUBLIC_URL}?id=${encodeURIComponent(id)}`;
+function trackingUrl_(id, token = "") {
+  const url = `${CONFIG.PUBLIC_URL}?id=${encodeURIComponent(id)}`;
+  return token ? `${url}#comprobante=${encodeURIComponent(token)}` : url;
 }
 
 function whatsAppLinks_(order) {
@@ -1343,7 +1479,7 @@ function whatsAppLinks_(order) {
   const last = [
     `¡Hola ${order.senderName}! ✅ Tu transferencia *${order.id}*${finalAmount} ya fue enviada con éxito a la cuenta de *${order.recipientName}* (${order.recipientBank}).`,
     "",
-    `Puedes ver el estado completado en tu enlace de seguimiento: ${trackingUrl_(order.id)}`,
+    `Abre el enlace privado de tu solicitud para ver el estado y descargar el voucher. Si lo perdiste, solicita otro aquí: ${trackingUrl_(order.id)}`,
     "",
     "¡Gracias por operar con Transferencias Express!"
   ].join("\n");
@@ -1427,6 +1563,19 @@ function sendOnce_(sheet, index, note, key, send) {
   }
 }
 
+function sendInitialTracking_(sheet, index, order, note, token) {
+  sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token));
+}
+
+function emailTrackingAccess_(id, email, token, recovered = false) {
+  const title = recovered ? "Nuevo enlace privado de seguimiento" : "Solicitud registrada";
+  const intro = recovered
+    ? "Usa este enlace para abrir tu solicitud. Está disponible por 24 horas. Si tú no lo pediste, puedes ignorar este correo."
+    : "Guarda este enlace para consultar tu solicitud, enviar el comprobante y descargar el voucher cuando esté listo.";
+  sendEmail_(email, `${title} · ${id}`, title, intro, [],
+    { label: "Abrir seguimiento privado", url: trackingUrl_(id, token), color: "#4338ca" });
+}
+
 function emailOperatorReceived_(order, link, operator, depositAccount) {
   const sent = money_(order.originAmount, order.originCurrency);
   const subject = `Nueva Solicitud ${order.id} - ${sent} a ${order.destinationCountry}`;
@@ -1462,7 +1611,7 @@ function emailOperatorReceived_(order, link, operator, depositAccount) {
 
 function emailClientCompleted_(order) {
   const subject = `¡Tu transferencia ${order.id} ya está lista! ✅`;
-  const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino.`;
+  const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino. El remitente puede descargar el voucher con su enlace privado.`;
   const sections = [["Datos del envío", [
     ["Solicitud", order.id],
     validFinalAmount_(order) ? ["Monto transferido", money_(order.finalAmount, order.destinationCurrency)] :
@@ -1470,7 +1619,7 @@ function emailClientCompleted_(order) {
     ["Banco de destino", order.recipientBank], ["Titular", order.recipientName]
   ]]];
   sendEmail_(order.senderEmail, subject, "Transferencia completada", intro, sections,
-    { label: "Ver seguimiento de la transferencia", url: trackingUrl_(order.id), color: "#4338ca" },
+    { label: "Recuperar enlace de seguimiento", url: trackingUrl_(order.id), color: "#4338ca" },
     order.recipientEmail);
 }
 

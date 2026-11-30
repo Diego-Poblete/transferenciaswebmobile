@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -17,7 +18,8 @@ assert.ok(html.includes(`Versión web ${webRelease}</footer>`));
 assert.doesNotMatch(backend, /\|\|=|&&=|\?\?=/);
 new vm.Script(frontend);
 
-const context = vm.createContext({ assert, URL, webRelease, console: { warn() {} } });
+const sha256 = (value) => [...createHash("sha256").update(value).digest()];
+const context = vm.createContext({ assert, URL, webRelease, sha256, console: { warn() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -74,10 +76,16 @@ new vm.Script(backend + `
   ]));
   const LockService = {
     getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }),
-    getScriptLock: () => ({ tryLock: () => true, releaseLock() {} })
+    getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} })
   };
   const SpreadsheetApp = { getActiveSpreadsheet: () => book, openById: () => book, flush() {} };
-  const PropertiesService = { getScriptProperties: () => ({ getProperty: () => "test" }) };
+  const properties = new Map([[CONFIG.SPREADSHEET_PROPERTY, "test"]]);
+  const props = {
+    getProperty: (key) => properties.get(key) ?? null,
+    setProperty: (key, value) => properties.set(key, value),
+    deleteProperty: (key) => properties.delete(key)
+  };
+  const PropertiesService = { getScriptProperties: () => props };
   const CacheService = { getScriptCache: () => ({ get: (key) => cacheData.get(key), put: (key, value) => cacheData.set(key, value) }) };
   const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: () => "2026-11-28" };
   const ContentService = { MimeType: { JSON: "json" }, createTextOutput: (text) => ({ setMimeType: () => JSON.parse(text) }) };
@@ -121,6 +129,36 @@ new vm.Script(backend + `
   assert.equal(JSON.stringify(settings.rateSources), '{"CLP:VES":"binance-p2p"}');
   assert.ok(!JSON.stringify(settings).includes("Información privada"));
 
+  const activeRows = [
+    SETTINGS_HEADERS, ["MEDIO_PAGO", "TODOS", "", DEFAULT_PAYMENT_METHOD, "SI"], ["MEDIO_PAGO", "US", "", "Zelle", "SI"]
+  ];
+  const seedSheet = {
+    getLastRow: () => activeRows.length,
+    getMaxRows: () => 100,
+    getRange(row, column, height, width) {
+      return {
+        getValues: () => activeRows.slice(row - 1, row - 1 + height).map((cells) => cells.slice(column - 1, column - 1 + width)),
+        setValues: (rows) => activeRows.push(...rows)
+      };
+    }
+  };
+  preparePaymentMethodExamples_(seedSheet);
+  const seeded = activeRows.length;
+  preparePaymentMethodExamples_(seedSheet);
+  assert.equal(activeRows.length, seeded);
+  assert.equal(activeRows[2][4], "SI");
+  assert.equal(activeRows.slice(3).every((row) => row[4] === "NO"), true);
+  const oldSettings = sheets.get(CONFIG.SETTINGS_SHEET_NAME);
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, seedSheet);
+  assert.equal(readOperationalSettings_(book).paymentMethods.BR, undefined);
+  activeRows.find((row) => row[1] === "BR" && row[3] === "Pix")[4] = "SI";
+  assert.equal(readOperationalSettings_(book).paymentMethods.BR.join(","), "Pix");
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, oldSettings);
+  const pixPreview = new URL(testPreviewUrl_({
+    originCurrency: "BRL", destinationCurrency: "CLP", method: "Pix"
+  }, "SIN_CUENTA"));
+  assert.equal(pixPreview.searchParams.get("medio"), "pix");
+
   const diagnostic = { action: "diagnostic", version: webRelease, screen: "seguimiento", code: "TRACKING_SLOW", ms: 3100 };
   const post = (payload) => doPost({ postData: { contents: JSON.stringify(payload) } });
   assert.equal(post({ ...diagnostic, email: "private@example.test" }).code, "INVALID_DIAGNOSTIC");
@@ -139,7 +177,8 @@ new vm.Script(backend + `
   const order = {
     id: "TRF-20261128-2026", status: STATUSES[2], date: new Date("2026-11-28T12:00:00Z"),
     originAmount: 100000, originCurrency: "CLP", destinationCurrency: "VES", destinationCountry: "Venezuela",
-    finalAmount: 98000, senderName: "Remitente de prueba <demo>", recipientName: "Destinatario de prueba",
+    finalAmount: 98000, senderName: "Remitente de prueba <demo>", senderEmail: "remitente@example.test",
+    recipientName: "Destinatario de prueba",
     recipientBank: "Banco de prueba", originBank: "Transferencia bancaria", finalReference: "ENV-DEMO-45",
     recipientDocument: "DOC-PRIVADO", accountNumber: "000010001"
   };
@@ -151,17 +190,95 @@ new vm.Script(backend + `
   assert.equal(order.destinationAmount, 100000);
   const token = "a".repeat(32);
   Utilities.DigestAlgorithm = { SHA_256: "sha" };
-  Utilities.computeDigest = (_, value) => [value === token ? 1 : 2];
+  Utilities.Charset = { UTF_8: "UTF-8" };
+  Utilities.computeDigest = (_, value) => sha256(value);
   const note = {
-    requireFinalAmount: true, receiptTokenHash: receiptTokenHash_(token),
+    requireFinalAmount: true, receiptTokenHash: sha256Hex_(token),
     paymentConfirmedAt: "2026-11-28T12:01:00Z", completedAt: "2026-11-28T12:10:00Z"
   };
   assert.equal(publicOrder_(order, note).voucherDisponible, undefined);
   assert.equal(publicOrder_(order, note, true).montoFinal, 98000);
   assert.equal(publicOrder_({ ...order, finalAmount: "" }, note, true).status, STATUSES[1]);
-  findRow_ = () => 2;
-  readNote_ = () => note;
-  readOrder_ = () => order;
+  const otherId = "TRF-20261128-2030";
+  const legacyId = "TRF-20261127-9001";
+  const otherNote = { receiptTokenHash: sha256Hex_("b".repeat(32)) };
+  const legacyNote = {};
+  findRow_ = (_, id) => id === order.id ? 2 : id === otherId ? 3 : id === legacyId ? 4 : 0;
+  getSheet_ = () => ({ getParent: () => book });
+  orderContact_ = () => "56999999999";
+  readNote_ = (_, index) => index === 2 ? note : index === 3 ? otherNote : legacyNote;
+  readOrder_ = (_, index) => index === 2 ? order :
+    { ...order, id: index === 3 ? otherId : legacyId, senderEmail: "otro@example.test" };
+  saveNote_ = () => {};
+  const masked = doGet({ parameter: { id: order.id } });
+  assert.equal(masked.code, "TRACKING_ACCESS_REQUIRED");
+  assert.equal(JSON.stringify(masked), JSON.stringify(doGet({ parameter: { id: "TRF-20261128-7890" } })));
+  assert.equal(JSON.stringify(masked), JSON.stringify(post({ action: "lookupTracking", id: order.id, receiptToken: "b".repeat(32) })));
+  assert.equal(JSON.stringify(masked), JSON.stringify(post({ action: "lookupTracking", id: otherId, receiptToken: token })));
+  assert.equal(JSON.stringify(masked), JSON.stringify(post({ action: "lookupTracking", id: order.id })));
+  assert.ok(!JSON.stringify(masked).includes("Destinatario") && !("montoOrigen" in masked) && !("status" in masked));
+  const lookup = { action: "lookupTracking", id: order.id, receiptToken: token };
+  assert.equal(post(lookup).destinatarioNombre, order.recipientName);
+  assert.equal(doGet({ parameter: { id: order.id, depositToken: token } }).destinatarioBanco, order.recipientBank);
+
+  const mail = [];
+  const GmailApp = { sendEmail: (...message) => mail.push(message) };
+  sendInitialTracking_(getSheet_(), 2, order, note, token);
+  sendInitialTracking_(getSheet_(), 2, order, note, token);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0][0], order.senderEmail);
+  assert.ok(mail[0][2].includes("#comprobante=" + token) && !mail[0][3].cc);
+  mail.length = 0;
+  const recover = { action: "recoverTracking", id: order.id, email: "Remitente@Example.Test" };
+  const accepted = JSON.stringify(post(recover));
+  assert.equal(accepted, '{"ok":true}');
+  assert.equal(accepted, JSON.stringify(post({ ...recover, email: "wrong@example.test" })));
+  assert.equal(accepted, JSON.stringify(post({ ...recover, id: "TRF-20261128-7890" })));
+  assert.equal(accepted, JSON.stringify(post(recover)));
+  const queueRaw = props.getProperty(TRACKING_RECOVERY.QUEUE_KEY);
+  assert.equal(JSON.parse(queueRaw).length, 3);
+  assert.ok(!queueRaw.includes("@") && !queueRaw.includes(recover.email));
+  assert.equal(mail.length, 0);
+  procesarRecuperacionesSeguimiento();
+  assert.equal(mail.length, 1);
+  assert.equal(props.getProperty(TRACKING_RECOVERY.QUEUE_KEY), null);
+  assert.equal(mail[0][0], order.senderEmail);
+  assert.ok(!mail[0][3].cc && !mail[0][2].includes(order.recipientName) && mail[0][2].includes("24 horas"));
+  const recovered = mail[0][2].match(/#comprobante=([a-f0-9]{32})/)[1];
+  assert.equal(post({ ...lookup, receiptToken: recovered }).ok, true);
+  assert.equal(post({ ...lookup, id: otherId, receiptToken: recovered }).code, "TRACKING_ACCESS_REQUIRED");
+  assert.ok(!JSON.stringify(note).includes(recovered));
+  post(recover);
+  procesarRecuperacionesSeguimiento();
+  assert.equal(mail.length, 1);
+
+  note.trackingRecovery.lastSentAt -= TRACKING_RECOVERY.ORDER_COOLDOWN + 1;
+  Utilities.getUuid = () => "bbccddaa-1234-4234-9234-123456789012";
+  post(recover);
+  procesarRecuperacionesSeguimiento();
+  assert.equal(mail.length, 2);
+  const newer = mail[1][2].match(/#comprobante=([a-f0-9]{32})/)[1];
+  assert.equal(post({ ...lookup, receiptToken: recovered }).code, "TRACKING_ACCESS_REQUIRED");
+  assert.equal(post({ ...lookup, receiptToken: newer }).ok, true);
+  assert.equal(post(lookup).ok, true);
+  note.trackingRecovery.expiresAt = Date.now() - 1;
+  assert.equal(post({ ...lookup, receiptToken: newer }).code, "TRACKING_ACCESS_REQUIRED");
+  assert.equal(post({ action: "uploadReceipt", id: order.id, receiptToken: newer }).code, "TRACKING_ACCESS_REQUIRED");
+
+  const legacy = { action: "recoverTracking", id: legacyId, email: "otro@example.test" };
+  post(legacy);
+  procesarRecuperacionesSeguimiento();
+  const legacyAccess = mail[2][2].match(/#comprobante=([a-f0-9]{32})/)[1];
+  assert.equal(post({ action: "lookupTracking", id: legacyId, receiptToken: legacyAccess }).ok, true);
+  assert.equal(post({ action: "uploadReceipt", id: legacyId, receiptToken: legacyAccess }).code, "INVALID_RECEIPT_LINK");
+  assert.equal(legacyNote.receiptTokenHash, undefined);
+
+  const cappedDay = Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd");
+  props.setProperty(TRACKING_RECOVERY.LIMIT_KEY, JSON.stringify({ day: cappedDay, total: TRACKING_RECOVERY.MAX_PER_DAY }));
+  post({ action: "recoverTracking", id: otherId, email: "otro@example.test" });
+  procesarRecuperacionesSeguimiento();
+  assert.equal(mail.length, 3);
+  assert.equal(otherNote.trackingRecovery, undefined);
   let voucherHtml = "";
   Utilities.newBlob = (html, mime) => {
     assert.equal(mime, "text/html");
@@ -204,4 +321,4 @@ new vm.Script(backend + `
   assert.ok(settlementEvents[2][1].includes("98.000,00 VES"));
   assert.equal(settlementEvents[3][0], "mail");
 `, { filename: "Code.gs" }).runInContext(context);
-console.log("Versión, pruebas de solicitud, salud, privacidad y deduplicación correctas.");
+console.log("Versión, operación, seguimiento privado, recuperación y deduplicación correctas.");

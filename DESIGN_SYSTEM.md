@@ -25,6 +25,7 @@ Añade los valores de color nuevos a `:root` y referencia los tokens desde los c
 | `.glass-surface` | Tarjetas y contenedores con reflejo especular |
 | `.glass-surface-elevated` | Superficies con mayor opacidad, como barras y paneles superpuestos |
 | `.glass-input` | Campos con borde perceptible y foco ámbar |
+| `.select-wrap` | Contenedor para un selector nativo con flecha centrada y espacio lateral para el texto |
 | `.btn-amber-glow` | Acción principal, combinada con `.button` |
 | `.btn-glass-secondary` | Navegación y acciones secundarias, combinada con `.button` |
 | `.btn-whatsapp-glow` | Enlace a WhatsApp, combinado con `.button` |
@@ -57,6 +58,8 @@ Conserva los IDs, los roles, los estados ARIA y las clases funcionales cuando mo
 
 En seguimiento, la tarjeta de datos bancarios combina `.card.glass-surface`, el alias en `.badge-amber`, el monto en una `.glass-surface-elevated` y una lista semántica `<dl>`. Usa `.button.btn-glass-secondary` para copiar y `.glass-toast` con `role="status"` para confirmar la acción durante dos segundos.
 
+La tarjeta de recuperación del seguimiento usa `.card.glass-surface`, el campo de correo `.glass-input` y un botón `.btn-amber-glow`. El resultado se anuncia con `role="status"`. Cuando un acceso pierde vigencia, el foco va al encabezado de recuperación.
+
 La barra inferior `.action-bar.tracking-bar` usa cristal reforzado con `--glass-tracking-blur`, borde especular y relleno de área segura. Coloca `.timeline-horizontal` encima de la fila de WhatsApp y Nueva solicitud. Cada `.timeline-step` tiene un área táctil de 48 px, un nombre accesible con su estado y `aria-current="step"` cuando corresponde. Los conectores son decorativos.
 
 `#node-detail-popover` reutiliza `.glass-modal` y aparece sobre la barra con fondo difuminado. El diálogo toma la descripción de `.node-description` y muestra la insignia del estado. Admite toque, Enter y Espacio para abrir, y Entendido, Escape o un toque fuera para cerrar y devolver el foco a la etapa.
@@ -66,6 +69,8 @@ La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con eti
 El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
 
 La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.
+
+El perfil para solicitudes futuras usa una acción secundaria independiente en la revisión, un diálogo nativo `.glass-modal` para la clave y una tarjeta `.card.glass-surface` en el primer paso para cargarlo o eliminarlo. Comunica el resultado con un mensaje `role="status"` y conserva la acción de registro como botón principal.
 
 ## Contraste y acceso
 
@@ -83,9 +88,9 @@ La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semá
 | Cambio de paso | 300 ms, opacidad y recorrido de 10 px con escala 0,985 → 1 |
 | Intercambio de monedas | 180° durante `--swap-duration` 380 ms |
 | Destello de acción | 650 ms en foco o puntero, con `--ease-spring` |
-| Etapa en curso | `.is-waiting` activa dos anillos con 0,9 s de desfase. `.timeline-connector.is-flowing` desplaza un haz cada 1,7 s |
+| Etapa en curso | `.is-waiting` activa dos anillos naranjos con 0,9 s de desfase. `.timeline-connector.is-flowing` desplaza un haz naranjo cada 1,7 s |
 | Etapa completada | `.is-check-animating` aplica 420 ms de rebote y 380 ms de trazo SVG. La actualización manual repite los checks con 140 ms entre etapas |
-| Transferencia enviada | `.timeline-horizontal.is-finished` aplica el gradiente ámbar a esmeralda. `.is-celebrating` activa el barrido del banner y 18 partículas de 750 ms al llegar al estado final |
+| Transferencia enviada | Los conectores conservan el degradado naranjo de las etapas completadas. `.is-celebrating` activa el barrido del banner y 18 partículas naranjas de 750 ms |
 
 Usa `--ease-spring`, definido como `cubic-bezier(0.22, 1, 0.36, 1)`. El reflejo actualiza `--glow-x` y `--glow-y` mediante delegación y un máximo de un cuadro de animación pendiente. Reserva los bucles para señalar la etapa activa. `prefers-reduced-motion` conserva los checks y conectores estáticos y desactiva las partículas, el trazo y los pulsos. `prefers-reduced-transparency` desactiva el desenfoque y aplica fondos opacos.
 

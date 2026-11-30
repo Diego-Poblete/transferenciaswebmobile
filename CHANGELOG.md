@@ -2,6 +2,26 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.29.7 · Web y 2026.11.29.4 · API
+
+- Los datos del seguimiento se abren con el enlace privado de la solicitud. El código `TRF` permite pedir acceso por correo.
+- El remitente recibe un enlace al registrar y puede pedir uno temporal si pierde el anterior. La recuperación usa el correo de la solicitud, vence a las 24 horas y limita los reenvíos.
+
+## 2026.11.29.6 · Web
+
+- La revisión permite guardar un perfil opcional, cifrado y protegido con una clave. Desde el primer paso se puede cargar o eliminar el perfil de este navegador.
+- Cada nueva solicitud exige volver a ingresar los documentos, el monto y el número o identificador de la cuenta de destino.
+
+## 2026.11.29.5 · Web
+
+- Se alinearon las flechas de los desplegables y el giro del ícono **Actualizar estado**.
+- Los conectores, los pulsos y las partículas del seguimiento usan tonos naranjos.
+
+## 2026.11.29.4 · Web y 2026.11.29.3 · API
+
+- El formulario ofrece un selector de bancos por país de destino y permite escribir otras entidades fuera de Venezuela.
+- La planilla incorpora ejemplos de medios de pago por origen con activación a cargo del operador. La vista previa los muestra para hacer pruebas.
+
 ## 2026.11.29.3 · Web y 2026.11.29.2 · API
 
 - Comisión configurable en Sheets. La casilla **Activa** decide si se suma al total a depositar. El cliente ve el desglose y revisa los cambios antes de registrar.

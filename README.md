@@ -48,8 +48,8 @@ El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una pe
 
 1. Completa los tres pasos con datos ficticios y correos de prueba que controles. Para verificar la copia final, añade un segundo correo controlado en el campo del destinatario. Usa un número de WhatsApp de prueba propio si vas a abrir y enviar los mensajes.
 2. En la calculadora, cambia un país, pulsa **⇅** y comprueba que se recalculen la tasa y el monto a recibir. Si eliges la misma moneda, la tasa debe ser `1`.
-3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado, agregue `?id=TRF-...` a la URL y permita copiar el enlace. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Comprueba que cada correo de **Operadores** reciba el aviso y que su botón abra el mismo mensaje que la columna D.
-4. Abre el enlace copiado en una ventana privada y consulta el código desde **Seguir envío**. Revisa que veas el mismo ID y los mismos montos.
+3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado y permita copiar el enlace privado. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Busca el enlace privado en el correo del remitente y el aviso operativo en el correo de **Operadores**.
+4. Abre el enlace privado en una ventana privada y comprueba que veas los montos. Después escribe solo el código desde **Seguir envío**. Aparecerá **Recupera tu enlace privado**. Prueba el correo del remitente y un correo incorrecto. Ambas solicitudes muestran el mismo mensaje y solo el remitente recibe el enlace.
 5. Desde el enlace original, sube un comprobante ficticio y verifica que aparezca **Comprobante en revisión**. Abre el archivo en **Comprobantes** y cambia el estado de prueba a **2 - Pago OK**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
 6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y los avisos a los operadores. La columna E y los avisos de Gmail deben abrir el mismo mensaje final.
 7. Cada operador abre su enlace en un dispositivo con WhatsApp conectado al número que figura en su correo. El enlace rellena el mensaje y el operador pulsa **Enviar** en WhatsApp.
@@ -70,7 +70,19 @@ Cada operador recibe su propio correo al registrarse la solicitud y otro al comp
 3. Tras pagar, el remitente puede subir un JPG, PNG o PDF de hasta **3 MB** desde el enlace original de una solicitud nueva. La web admite un archivo por solicitud. Para corregirlo o enviar un comprobante de una solicitud anterior, usa **Enviar comprobante por WhatsApp** y adjunta el archivo en el chat.
 4. El archivo subido deja el pago **en revisión** y genera un aviso para los operadores. El operador comprueba el abono, ya sea desde **Comprobantes** o WhatsApp, y selecciona **2 - Pago OK** en **Solicitudes**. Después de hacer el envío a destino, selecciona **3 - Transferencia OK**.
 
-Los enlaces originales de solicitudes nuevas incluyen una clave para subir el comprobante. El enlace público que solo contiene el ID permite consultar el estado. Comparte el enlace original únicamente con quien deba adjuntar el archivo.
+## Seguimiento privado y recuperación
+
+El remitente puede copiar el enlace al registrar la solicitud y recibe una copia por correo. La clave privada va en el fragmento del enlace (`#comprobante=…`). Usa el enlace para ver montos y etapa, subir el comprobante cuando corresponda y descargar el voucher. Comparte la clave solo con quien deba acceder a la solicitud.
+
+Si el remitente pierde el enlace, abre **Seguir envío**, escribe el código `TRF` y pulsa **Buscar**. Ingresa el correo usado al registrar y pulsa **Enviar enlace por correo**. El sistema solo envía a ese correo si coincide con la solicitud. El enlace recuperado dura 24 horas. Un nuevo envío de recuperación reemplaza el enlace temporal previo y los enlaces originales conservan su acceso.
+
+Para actualizar esta función en una instalación existente:
+
+1. Abre **Base de Datos Transferencias → Extensiones → Apps Script**. Pega el nuevo [Code.gs](Code.gs), guarda y ejecuta **instalarTriggers** desde la cuenta que administra el despliegue. En **Activadores**, comprueba que esté `procesarRecuperacionesSeguimiento`. Procesa las peticiones cada cinco minutos. [Activadores de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
+2. Publica primero una **Versión nueva** de la implementación existente de Apps Script. Abre la URL `/exec?health=1` y comprueba que aparezcan `ok: true` y la versión **2026.11.29.4**. Consulta esa misma URL con solo `?id=TRF-...` y verifica que devuelva `TRACKING_ACCESS_REQUIRED`.
+3. Publica después `index.html`, `styles.css` y `app.js`. Confirma **Versión web 2026.11.29.7** en el pie y prueba una recuperación con una solicitud ficticia y un correo propio. Puedes abrir **Ejecuciones** en Apps Script y revisar el activador mientras esperas el correo.
+
+La recuperación admite hasta tres correos por solicitud en 24 horas, con diez minutos entre envíos, y hasta treinta para todo el proyecto por día de Santiago. Si Gmail falla, revisa `TRACKING_RECOVERY_MAIL_ERROR` en **Incidentes_WEB**. Si el correo ingresado al registrar necesita corregirse, el remitente puede contactar al equipo de operaciones.
 
 ## Configura las cuentas de pago
 
@@ -81,7 +93,7 @@ Los enlaces originales de solicitudes nuevas incluyen una clave para subir el co
 5. Para conservar la URL activa, edita **Implementar → Administrar implementaciones → Editar → Versión nueva → Implementar**. Si necesitas otra URL, usa **Implementar → Nueva implementación → Aplicación web** y configura **Ejecutar como Yo** y **Acceso Cualquier persona**. Copia el enlace `/exec` a `CONFIG.GOOGLE_SCRIPT_URL` en `app.js`. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 6. Sube `index.html`, `styles.css` y `app.js` a la raíz de `main` para GitHub Pages. Guarda el código de Apps Script y las guías junto con el frontend en el repositorio.
 
-Prueba con datos ficticios de remitente y una regla configurada por el operador, sin realizar un pago. Abre el enlace original para comprobar la tarjeta y copiar sus datos. El enlace conserva la clave de la solicitud en el fragmento. El ID por sí solo permite consultar el estado. Después de confirmar el pago, la tarjeta bancaria y la de comprobante se ocultan al actualizar el seguimiento.
+Prueba con datos ficticios de remitente y una regla configurada por el operador, sin realizar un pago. Abre el enlace privado para comprobar la tarjeta y copiar sus datos. Después de confirmar el pago, la tarjeta bancaria y la de comprobante se ocultan al actualizar el seguimiento.
 
 ## Tasas y operación
 
@@ -89,7 +101,7 @@ Prueba con datos ficticios de remitente y una regla configurada por el operador,
 - **Tasa actualizada hoy** identifica la cotización del proveedor consultada ese día. **Tasa de respaldo · estimada** identifica los valores de `FALLBACK_RATES_USD` durante una interrupción. Apps Script verifica la tasa y recalcula el monto antes de insertar la fila. Si cambió la cotización, el cliente debe revisarla antes de registrar. [Fuente de tasas](https://www.exchangerate-api.com/docs/free)
 - El margen inicial es **0%**. Para modificarlo, actualiza `CONFIG.SPREAD_PERCENT` en `app.js` y `Code.gs` y vuelve a publicar ambos. Si cambias las tasas de respaldo, actualiza ambas copias de `FALLBACK_RATES_USD`.
 - Si falla un correo, la fila queda registrada. Puedes seleccionar una celda de esa fila en **Solicitudes** y ejecutar **reintentarCorreosDeFilaActiva** desde el editor de Apps Script. El script usa la nota de la columna A para identificar reintentos del registro y correos ya enviados. [Cuotas de Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
-- Usa datos ficticios en la prueba pública. El seguimiento admite consultas anónimas con un código de cuatro dígitos por fecha y devuelve montos, nombre del titular y banco. Para operar con datos reales, el acceso a esa información requiere un identificador de seguimiento no adivinable o autenticación.
+- Usa datos ficticios en la prueba pública. El código `TRF` se usa como referencia y para pedir un enlace nuevo. Los datos de una solicitud requieren su clave privada.
 
 ### Guía de tasas para operadores
 
@@ -138,6 +150,18 @@ Para reinstalar el refresco diario, abre **Extensiones → Apps Script** desde l
 
 Al recargar la misma pestaña, el formulario recupera el paso y los datos ingresados desde el almacenamiento de esa sesión. Si ya se intentó registrar, el botón **Verificar registro** conserva el mismo código y la misma clave. La tasa se valida antes de continuar. El borrador de la sesión se borra al confirmar el registro o empezar una solicitud nueva. [Almacenamiento de sesión del navegador](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage)
 
+### Guardar datos para otra solicitud
+
+1. En **Confirma los datos de tu solicitud**, pulsa **Guardar datos para otra solicitud**. Revisa los campos que se guardarán y crea una frase de al menos 12 caracteres. Puedes continuar con la solicitud aunque omitas este paso.
+2. En otra visita al mismo navegador, pulsa **Usar datos guardados** en el primer paso e ingresa la clave. Revisa los datos cargados y completa los documentos, el monto y la cuenta de destino. Si el medio de pago guardado ya no está habilitado, elige uno disponible.
+3. Pulsa **Eliminar datos guardados** en el primer paso para borrar el perfil. El borrador activo y las solicitudes ya registradas se gestionan por separado.
+
+El perfil guarda el nombre, la nacionalidad, el correo y el WhatsApp del remitente, el nombre, banco del listado y tipo de cuenta del destinatario, y los países y medio de pago. Excluye documentos, números de cuenta, llaves de pago, correo del destinatario, datos del titular del pago, montos, tasas, referencias y comprobantes.
+
+La web cifra un perfil por navegador con AES-GCM y una clave derivada de la frase ingresada. El perfil vence a los 30 días y se retira del almacenamiento cuando la aplicación vuelve a consultarlo. La frase y el perfil guardado se procesan en el navegador. Al cargarlo, los campos pasan al borrador de esa pestaña. Cada solicitud se envía a Google Sheets cuando la persona la confirma.
+
+Para una prueba con datos ficticios, abre `?preview=revision`. Guarda desde la revisión, vuelve al primer paso con el selector de pantallas y carga o elimina los datos. La vista de prueba usa memoria temporal y se reinicia al recargar.
+
 ## Comisión y voucher de transferencia
 
 1. Guarda el nuevo `Code.gs` y ejecuta **instalarTriggers** desde Apps Script en la planilla. Se prepara una fila `COMISION` en **Configuracion** y otra en **Configuracion_Pruebas**. En **Solicitudes** aparecen las columnas de comisión, total y envío final.
@@ -156,7 +180,7 @@ Abre la [vista de prueba](https://diego-poblete.github.io/transferenciaswebmobil
 | Remitente, cotización y destinatario | [Remitente](https://diego-poblete.github.io/transferenciaswebmobile/?preview=remitente) · [Cotización](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cotizacion) · [Destinatario](https://diego-poblete.github.io/transferenciaswebmobile/?preview=destinatario) |
 | Revisión antes de registrar | [Revisión de la solicitud](https://diego-poblete.github.io/transferenciaswebmobile/?preview=revision) |
 | Cuenta bancaria y carga de comprobante | [Datos para pagar](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cuenta-pago) |
-| Sin cuenta asignada o consulta solo con el ID | [Sin cuenta](https://diego-poblete.github.io/transferenciaswebmobile/?preview=sin-cuenta) · [Seguimiento público](https://diego-poblete.github.io/transferenciaswebmobile/?preview=enlace-publico) |
+| Sin cuenta asignada o recuperación de acceso | [Sin cuenta](https://diego-poblete.github.io/transferenciaswebmobile/?preview=sin-cuenta) · [Recuperar enlace privado](https://diego-poblete.github.io/transferenciaswebmobile/?preview=enlace-publico) |
 | Comprobante, pago y cierre | [En revisión](https://diego-poblete.github.io/transferenciaswebmobile/?preview=comprobante-recibido) · [Pago confirmado](https://diego-poblete.github.io/transferenciaswebmobile/?preview=pago-confirmado) · [Transferencia completada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada) |
 | Error de consulta | [Solicitud no encontrada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=error-seguimiento) |
 
@@ -183,11 +207,24 @@ La instrumentación envía nombres de pantalla, códigos de moneda y resultados 
 ## Configura medios de pago, tasas y WhatsApp
 
 1. Reemplaza **Code.gs** en Apps Script, guarda y ejecuta **instalarTriggers**. Se crea **Configuracion** y se añaden **Nacionalidad**, **Titular del medio de pago** y **Correo del medio de pago** en AB–AD de **Solicitudes**. Publica una versión nueva de la implementación existente para conservar su URL **/exec**.
-2. En **Configuracion**, una fila `MEDIO_PAGO` usa **Origen** como código de país (por ejemplo `US`) o `TODOS`. Escribe el nombre del medio en **Valor**, deja **Destino** vacío y activa la fila con `SI`. Zelle y Transferencia BofA vienen como ejemplos desactivados. En **Cuentas_Pago → P**, escribe el mismo nombre del medio si una cuenta aplica a ese medio específico. Una regla con P vacío funciona para transferencias bancarias y para la versión anterior del formulario.
+2. En **Configuracion**, una fila `MEDIO_PAGO` usa **Origen** como código de país (por ejemplo `US`) o `TODOS`. Escribe el nombre del medio en **Valor**, deja **Destino** vacío y activa la fila con `SI`. En **Cuentas_Pago → P**, escribe el mismo nombre del medio si una cuenta aplica a ese medio específico. Una regla con P vacío funciona para transferencias bancarias y para la versión anterior del formulario.
 3. Una fila `TASA` usa códigos de moneda en **Origen** y **Destino**. Escribe un número positivo en **Valor** equivalente a cuánto recibe el destinatario por una unidad de origen, y activa con `SI`. La tasa manual tiene prioridad y aplica solo al sentido elegido. Apps Script comprueba la tasa al registrar. La cotización automática sigue disponible para los pares sin una tasa manual activa. El equivalente en USD que usa la asignación de cuenta mantiene su cálculo independiente.
-4. En **Operadores**, confirma el **WhatsApp** con prefijo internacional y el **Nombre**. En **Solicitudes → AA**, selecciona ese nombre como **Operador a cargo**. El enlace original usa su WhatsApp al actualizar estado. Con una solicitud sin operador asignado, marca a un operador como `SI` en **Operadores → Principal** para usar su WhatsApp. Las notificaciones por correo siguen llegando al equipo y el enlace público de seguimiento utiliza el número general.
+4. En **Operadores**, confirma el **WhatsApp** con prefijo internacional y el **Nombre**. En **Solicitudes → AA**, selecciona ese nombre como **Operador a cargo**. El enlace privado usa su WhatsApp al actualizar estado. Con una solicitud sin operador asignado, marca a un operador como `SI` en **Operadores → Principal** para usar su WhatsApp. Las notificaciones por correo siguen llegando al equipo y la pantalla de recuperación utiliza el número general.
 5. Para cambiar el estado, usa el desplegable de la columna **C**. Marca **2 - Pago OK** al verificar el abono y luego **3 - Transferencia OK** al completar el envío. Si Sheets bloquea la edición de C a un editor, revisa **Datos → Proteger hojas e intervalos**. [Permisos de intervalos en Sheets](https://support.google.com/docs/answer/1218656)
 
-En destino Venezuela, el formulario muestra los códigos de entidades participantes del BCV y pide cédula o documento del titular. **Pago Móvil** requiere teléfono y **Transferencia bancaria** requiere una cuenta de 20 dígitos con el código del banco seleccionado. La nacionalidad es un dato declarado. [Listado del Banco Central de Venezuela](https://www.bcv.org.ve/system/files/documentos/ibp_activas_en_el_scce_2025.pdf)
+### Bancos de destino y medios de pago por país
+
+En **Destinatario**, el selector muestra bancos y entidades del país de destino. Para Chile, Estados Unidos, Colombia, Perú y Brasil, **Otro banco o entidad** permite escribir un nombre fuera del listado. En Venezuela, **Pago Móvil** requiere un teléfono y **Transferencia bancaria** requiere una cuenta de 20 dígitos que comienza con el código del banco elegido. [Catálogo de entidades del BCV](https://www.bcv.org.ve/system/files/documentos/ibp_activas_en_el_scce_2025.pdf)
+
+Los medios de la tabla son ejemplos para el país de **origen**. Al ejecutar `instalarTriggers`, los ejemplos que falten se agregan con **Activa = NO** en **Configuracion** y **Configuracion_Pruebas**. Para ofrecer uno en la web, activa su fila en **Configuracion** y verifica su regla en **Cuentas_Pago**. La vista previa **Cotización** permite probar los ejemplos con los seis orígenes.
+
+| Origen | Ejemplos para configurar | Referencia |
+| --- | --- | --- |
+| Chile `CL` | Transferencia desde CuentaRUT | [Bancos fiscalizados por la CMF](https://www.cmfchile.cl/portal/principal/623/w4-propertyvalue-29280.html) · [Transferencias con CuentaRUT](https://nwm.bancoestado.cl/content/bancoestado-public/cl/es/home/home/centro-de-ayuda/productos/cuentas/cuentarut/-cuales-son-los-montos-maximos-de-transferencias-con-mi-cuentaru.html) |
+| Estados Unidos `US` | Zelle, Transferencia BofA, ACH, Wire doméstico | [Directorio FDIC](https://banks.data.fdic.gov/bankfind-suite/bankfind) · [Zelle](https://www.zellepay.com/faq/who-can-i-send-money-zelle) · [ACH](https://www.federalreserve.gov/paymentsystems/fedach_about.htm) · [Fedwire](https://www.federalreserve.gov/paymentsystems/fedfunds_about.htm) |
+| Venezuela `VE` | Pago Móvil | [Banco Central de Venezuela](https://www.bcv.org.ve/) |
+| Colombia `CO` | Bre-B, Nequi, DaviPlata | [Entidades supervisadas](https://www.superfinanciera.gov.co/publicaciones/10115956/entidades-sujetas-a-prestar-el-servicio-de-ordenes-de-pago-o-transferencias-de-fondos-inmediatas/) · [Bre-B](https://www.banrep.gov.co/es/bre-b/preguntas-frecuentes) |
+| Perú `PE` | Transferencia interbancaria (CCI), Yape, Plin | [Directorio de la SBS](https://www.sbs.gob.pe/app/pp/empresasweb/Paginas/EmpCaptarDep.aspx) · [Pagos minoristas del BCRP](https://www.bcrp.gob.pe/docs/Sistema-Pagos/articulos/estrategia-de-interoperabilidad-2024.pdf) |
+| Brasil `BR` | Pix, Transferencia TED | [Instituciones del BCB](https://dadosabertos.bcb.gov.br/dataset/relacao-de-instituicoes-em-funcionamento-no-pais) · [Pix](https://www.bcb.gov.br/estabilidadefinanceira/pix-sobre) · [TED](https://www.bcb.gov.br/meubc/faqs/p/o-que-e-transferencia-eletronica-disponivel-ted) |
 
 Al terminar, **Recordar en este dispositivo** permite recuperar una solicitud registrada durante 24 horas. Actívalo en un navegador personal. El enlace guardado contiene el acceso original de seguimiento. En la portada puedes abrirlo o quitarlo.
