@@ -1,6 +1,15 @@
-# Transferencias Express · Acceso de prueba por hora
+# Transferencias Express · Acceso de prueba diario
 
-Cada persona usa dos claves distintas. La primera es la **clave de prueba** que comparte el equipo y cambia al comenzar cada hora. La segunda es la **contraseña personal** que cada persona elige al crear su cuenta. Un invitado también usa la clave de prueba y puede continuar sin crear cuenta.
+Cada persona usa dos claves distintas. La primera es la **clave de prueba** que comparte el equipo. Se renueva todos los días a las **04:00, hora de Santiago de Chile**. La segunda es la **contraseña personal** que cada persona elige al crear su cuenta. Un invitado también usa la clave de prueba y puede continuar sin crear cuenta.
+
+Por ejemplo, la clave del lunes a las 04:00 sirve hasta el martes a las 04:00. En ese momento empieza a valer la del martes. Son 24 horas en un día normal. En los cambios oficiales de hora, el corte se mantiene a las 04:00 de Santiago y ese ciclo dura 23 o 25 horas.
+
+## Si ya tienes el piloto funcionando
+
+1. En Supabase, abre **SQL Editor**, pega el [supabase_pilot.sql](supabase_pilot.sql) actualizado y pulsa **Run**. El archivo conserva el secreto y el estado activo del piloto.
+2. Publica la web con tu tarea habitual de VS Code. Confirma **Versión web 2026.11.30.5** en Cloudflare. Este paso puede convivir con la API anterior mientras terminas el siguiente.
+3. En **Base de Datos Transferencias → Extensiones → Apps Script**, reemplaza [Code.gs](Code.gs) y conserva la configuración de `PUBLIC_URL` que usas allí. Pulsa **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`. Con `?health=1` debe mostrar `version: "2026.11.30.3"` y `pilotActive: true`.
+4. Ejecuta **`publicarClavePiloto`** una vez. Vuelve a **Acceso_Piloto** y comprueba que **D2** indique las **04:00** de la próxima renovación. **B2** muestra la clave vigente. Entra con ella desde una ventana privada y prueba el acceso antes de compartirla. Si alguien dejó la web abierta desde antes del cambio, pídele que recargue esa pestaña. El activador instalado seguirá actualizando B2 cada día.
 
 ## 1. Elige dónde abrir la web
 
@@ -18,9 +27,9 @@ Si solo quieres probar en tu computador, abre la carpeta del proyecto en VS Code
 
 1. En tu terminal ejecuta `openssl rand -hex 32`. Copia los 64 caracteres. Ese resultado es el secreto de los dos servidores. Compártelo exclusivamente entre Apps Script y Supabase. Los probadores recibirán la clave corta que genera la hoja.
 2. En **Base de Datos Transferencias → Extensiones → Apps Script**, reemplaza `Code.gs` con [el archivo nuevo](Code.gs). Guarda. En **Configuración del proyecto → Propiedades del script**, agrega `TRANSFERENCIAS_PILOT_SECRET` con el resultado del comando anterior. Si la planilla es nueva, ejecuta primero `instalarTriggers`.
-3. Ve a **Implementar → Administrar implementaciones → Editar**, elige **Nueva versión** y pulsa **Implementar**. Conserva la URL `/exec`. Abre esa URL con `?health=1` al final. Debe mostrar `ok: true`, `version: "2026.11.30.2"` y `pilotActive: false`.
+3. Ve a **Implementar → Administrar implementaciones → Editar**, elige **Nueva versión** y pulsa **Implementar**. Conserva la URL `/exec`. Abre esa URL con `?health=1` al final. Debe mostrar `ok: true`, `version: "2026.11.30.3"` y `pilotActive: false`.
 4. En el **SQL Editor** de Supabase, ejecuta [supabase_pilot.sql](supabase_pilot.sql) después del esquema de cuentas. Esto prepara la validación desactivada. Ve a **Authentication → Hooks**, añade **Before User Created**, elige **Postgres**, esquema `public` y función `transfer_pilot_before_user_created`. Guarda. Si ya hay un hook en ese punto, revisa su lógica antes de reemplazarlo. [Configurar Auth Hooks](https://supabase.com/docs/guides/auth/auth-hooks)
-5. Publica la web con tu tarea habitual de VS Code. En la dirección HTTPS elegida, comprueba que el pie muestra **Versión web 2026.11.30.4** y que `?audit=1` responde. Si aparece el cuadro «No pudimos comprobar el acceso», primero revisa que el mismo `/exec` tenga la versión nueva.
+5. Publica la web con tu tarea habitual de VS Code. En la dirección HTTPS elegida, comprueba que el pie muestra **Versión web 2026.11.30.5** y que `?audit=1` responde. Si aparece el cuadro «No pudimos comprobar el acceso», primero revisa que el mismo `/exec` tenga la versión nueva.
 
 ## 3. Activa el piloto y obtén la clave
 
@@ -34,7 +43,7 @@ Si solo quieres probar en tu computador, abre la carpeta del proyecto en VS Code
 
 2. En Apps Script, arriba junto a **Ejecutar**, selecciona `activarAccesoPiloto` y pulsa **Ejecutar**. Autoriza el control de planilla y activadores si Google lo solicita. La hoja **Acceso_Piloto** se prepara automáticamente. El diagnóstico `/exec?health=1` debe indicar `pilotActive: true`.
 3. Regresa a **Base de Datos Transferencias → Acceso_Piloto**. Copia **B2 · Clave vigente**. Compártela por privado junto con la URL HTTPS. **D2** muestra la hora de vencimiento en Chile. Mantén restringido quién tiene acceso a la planilla operativa.
-4. Si cambió la hora y B2 aún muestra la clave anterior, recarga la planilla y usa **Pruebas Express → Actualizar clave del piloto**. El activador actualiza la celda normalmente en los primeros cinco minutos. El servidor vence la clave anterior al cambio de hora. [Activadores por tiempo de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable#time-driven_triggers)
+4. A las **04:00** vence la clave anterior y empieza a valer la nueva. El activador revisa la planilla cada cinco minutos. A las **05:00** deberías ver la clave nueva en **B2**. Si la necesitas justo después de las 04:00 y aún no aparece, usa **Pruebas Express → Actualizar clave del piloto**. [Activadores por tiempo de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable#time-driven_triggers)
 
 ## 4. Crea una cuenta de prueba
 

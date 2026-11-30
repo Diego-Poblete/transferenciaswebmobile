@@ -22,8 +22,8 @@ set search_path = ''
 as $$
 declare
   settings transfer_pilot.settings%rowtype;
-  current_hour text := floor(extract(epoch from statement_timestamp()) / 3600)::bigint::text;
   parts text[];
+  current_period text;
   signed_message text;
 begin
   select * into settings from transfer_pilot.settings where singleton;
@@ -31,14 +31,19 @@ begin
   if not settings.enabled then return true; end if;
 
   if email is null then
-    parts := regexp_match(proof, '^pm1\.([0-9]{1,9})\.([a-f0-9]{32})\.([a-f0-9]{64})$');
-    if parts is null or parts[1] <> current_hour then return false; end if;
-    signed_message := 'session:' || parts[1] || ':' || parts[2];
+    parts := regexp_match(proof, '^pm([12])\.([0-9]{1,9})\.([a-f0-9]{32})\.([a-f0-9]{64})$');
+    signed_message := (case parts[1] when '2' then 'session-day:' else 'session:' end) || parts[2] || ':' || parts[3];
   else
-    parts := regexp_match(proof, '^ps1\.([0-9]{1,9})\.([a-f0-9]{64})$');
-    if parts is null or parts[1] <> current_hour then return false; end if;
-    signed_message := 'signup:' || parts[1] || ':' || lower(btrim(email));
+    parts := regexp_match(proof, '^ps([12])\.([0-9]{1,9})\.([a-f0-9]{64})$');
+    signed_message := (case parts[1] when '2' then 'signup-day:' else 'signup:' end) || parts[2] || ':' || lower(btrim(email));
   end if;
+  if parts is null then return false; end if;
+
+  -- Legacy credentials keep their original hourly limit during deployment.
+  current_period := case parts[1] when '2' then
+    to_char((statement_timestamp() at time zone 'America/Santiago') - interval '4 hours', 'YYYYMMDD')
+  else floor(extract(epoch from statement_timestamp()) / 3600)::bigint::text end;
+  if parts[2] <> current_period then return false; end if;
 
   return extensions.hmac(signed_message, settings.signing_secret, 'sha256') = decode(parts[array_length(parts, 1)], 'hex');
 end;

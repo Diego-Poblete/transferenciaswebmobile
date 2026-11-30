@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.30.2";
+const API_RELEASE = "2026.11.30.3";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -117,7 +117,7 @@ const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const PHONE_PATTERN = /^\+(?:56\d{9}|1\d{10}|(?:58|57)\d{10}|51\d{9}|55\d{10,11})$/;
 const PILOT = Object.freeze({
   SHEET: "Acceso_Piloto", ACTIVE: "TRANSFERENCIAS_PILOT_ACTIVE", SECRET: "TRANSFERENCIAS_PILOT_SECRET",
-  PUBLISHED_HOUR: "TRANSFERENCIAS_PILOT_PUBLISHED_HOUR", HOUR_MS: 3600000,
+  PUBLISHED_PERIOD: "TRANSFERENCIAS_PILOT_PUBLISHED_PERIOD", ROTATION_HOUR: 4, CALENDAR_DAY_MS: 86400000,
   HEADERS: ["Modo piloto", "Clave vigente", "Válida desde", "Vence a las (hora de Chile)"],
   CONTROL_ACTIONS: ["pilotSession", "pilotUnlock", "pilotSignup", "config"]
 });
@@ -431,14 +431,14 @@ function desactivarAccesoPiloto() {
     for (const trigger of ScriptApp.getProjectTriggers()) {
       if (trigger.getHandlerFunction() === "rotarClavePiloto") ScriptApp.deleteTrigger(trigger);
     }
-    props.deleteProperty(PILOT.PUBLISHED_HOUR);
+    props.deleteProperty(PILOT.PUBLISHED_PERIOD);
     props.deleteProperty(PILOT.ACTIVE);
   });
 }
 
 function rotarClavePiloto() {
   const pilot = pilotAccess_();
-  if (pilot && PropertiesService.getScriptProperties().getProperty(PILOT.PUBLISHED_HOUR) !== String(pilot.hour)) publicarClavePiloto();
+  if (pilot && PropertiesService.getScriptProperties().getProperty(PILOT.PUBLISHED_PERIOD) !== pilot.period) publicarClavePiloto();
 }
 
 function publicarClavePiloto() {
@@ -458,10 +458,10 @@ function writePilotKey_(sheet, pilot) {
   sheet.getRange(2, 2).setNumberFormat("@");
   const dateLabel = (time) => Utilities.formatDate(new Date(time), CONFIG.TIME_ZONE, "dd/MM/yyyy HH:mm Z");
   sheet.getRange(2, 1, 1, PILOT.HEADERS.length).setValues([[
-    "SI", pilotCode_(pilot).match(/.{5}/g).join("-"), dateLabel(pilot.hour * PILOT.HOUR_MS), dateLabel(pilot.expiresAt)
+    "SI", pilotCode_(pilot).match(/.{5}/g).join("-"), dateLabel(pilot.startsAt), dateLabel(pilot.expiresAt)
   ]]);
   SpreadsheetApp.flush();
-  PropertiesService.getScriptProperties().setProperty(PILOT.PUBLISHED_HOUR, String(pilot.hour));
+  PropertiesService.getScriptProperties().setProperty(PILOT.PUBLISHED_PERIOD, pilot.period);
 }
 
 function isPilotActive_() {
@@ -469,8 +469,14 @@ function isPilotActive_() {
 }
 
 function pilotForTime_(secret, now) {
-  const hour = Math.floor(now / PILOT.HOUR_MS);
-  return { secret, now, hour, expiresAt: (hour + 1) * PILOT.HOUR_MS };
+  const [localDate, localHour] = Utilities.formatDate(new Date(now), CONFIG.TIME_ZONE, "yyyy-MM-dd HH").split(" ");
+  const calendarToday = Date.parse(localDate + "T00:00:00Z");
+  // Use UTC only for calendar arithmetic, then parse each 04:00 separately in Chile.
+  const calendarStart = calendarToday - (Number(localHour) < PILOT.ROTATION_HOUR ? PILOT.CALENDAR_DAY_MS : 0);
+  const startDate = new Date(calendarStart).toISOString().slice(0, 10);
+  const endDate = new Date(calendarStart + PILOT.CALENDAR_DAY_MS).toISOString().slice(0, 10);
+  const boundary = (day) => Utilities.parseDate(`${day} ${PILOT.ROTATION_HOUR}:00`, CONFIG.TIME_ZONE, "yyyy-MM-dd H:mm").getTime();
+  return { secret, now, period: startDate.replace(/-/g, ""), startsAt: boundary(startDate), expiresAt: boundary(endDate) };
 }
 
 function pilotAccess_() {
@@ -490,7 +496,7 @@ function pilotSign_(pilot, message) {
 }
 
 function pilotCode_(pilot) {
-  return pilotSign_(pilot, "code:" + pilot.hour).slice(0, 20).toUpperCase();
+  return pilotSign_(pilot, "code-day:" + pilot.period).slice(0, 20).toUpperCase();
 }
 
 function samePilotValue_(left, right) {
@@ -502,9 +508,9 @@ function samePilotValue_(left, right) {
 
 function validPilotSession_(pilot, token) {
   if (typeof token !== "string") return false;
-  const parts = /^pm1\.(\d{1,9})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
-  return Boolean(parts && parts[1] === String(pilot.hour) &&
-    samePilotValue_(parts[3], pilotSign_(pilot, `session:${parts[1]}:${parts[2]}`)));
+  const parts = /^pm2\.(\d{8})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
+  return Boolean(parts && parts[1] === pilot.period &&
+    samePilotValue_(parts[3], pilotSign_(pilot, `session-day:${parts[1]}:${parts[2]}`)));
 }
 
 function pilotEntry_(payload, pilot) {
@@ -514,14 +520,14 @@ function pilotEntry_(payload, pilot) {
   const code = typeof payload.code === "string" && payload.code.length <= 40 ? payload.code.replace(/[\s-]/g, "").toUpperCase() : "";
   if (!samePilotValue_(code, pilotCode_(pilot))) return failure_("PILOT_BAD_KEY", "La clave es incorrecta o ya venció.", state);
   const nonce = Utilities.getUuid().replace(/-/g, "");
-  const token = `pm1.${pilot.hour}.${nonce}.${pilotSign_(pilot, `session:${pilot.hour}:${nonce}`)}`;
+  const token = `pm2.${pilot.period}.${nonce}.${pilotSign_(pilot, `session-day:${pilot.period}:${nonce}`)}`;
   return { ok: true, ...state, authorized: true, pilotSession: token };
 }
 
 function pilotSignup_(pilot, value) {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (email.length > 254 || !EMAIL_PATTERN.test(email)) return failure_("INVALID_REQUEST", "Revisa el correo de registro.");
-  return { ok: true, proof: `ps1.${pilot.hour}.${pilotSign_(pilot, `signup:${pilot.hour}:${email}`)}` };
+  return { ok: true, proof: `ps2.${pilot.period}.${pilotSign_(pilot, `signup-day:${pilot.period}:${email}`)}` };
 }
 
 function pilotRequired_() {

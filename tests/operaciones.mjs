@@ -46,7 +46,23 @@ assert.equal(typeof authWithConfig("", "").runIntegrationAudit, "function");
 
 const sha256 = (value) => [...createHash("sha256").update(value).digest()];
 const hmac = (message, secret) => [...createHmac("sha256", secret).update(message).digest()];
-const context = vm.createContext({ assert, URL, webRelease, sha256, hmac, console: { warn() {} } });
+const localDateParts = (date, timeZone) => Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+  timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  timeZoneName: "longOffset"
+}).formatToParts(date).map(({ type, value }) => [type, value]));
+const formatPilotDate = (date, timeZone, pattern) => {
+  if (pattern !== "yyyy-MM-dd HH" && pattern !== "dd/MM/yyyy HH:mm Z") return "2026-11-28";
+  const { year, month, day, hour, minute, timeZoneName } = localDateParts(date, timeZone);
+  return pattern === "yyyy-MM-dd HH" ? `${year}-${month}-${day} ${hour}` :
+    `${day}/${month}/${year} ${hour}:${minute} ${timeZoneName.slice(3).replace(":", "")}`;
+};
+const parsePilotDate = (date, timeZone) => {
+  const [day, time] = date.split(" ");
+  const midday = new Date(`${day}T12:00:00Z`);
+  const offset = localDateParts(midday, timeZone).timeZoneName.slice(3);
+  return new Date(`${day}T${time.padStart(5, "0")}:00${offset}`);
+};
+const context = vm.createContext({ assert, URL, webRelease, sha256, hmac, formatPilotDate, parsePilotDate, console: { warn() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -114,7 +130,7 @@ new vm.Script(backend + `
   };
   const PropertiesService = { getScriptProperties: () => props };
   const CacheService = { getScriptCache: () => ({ get: (key) => cacheData.get(key), put: (key, value) => cacheData.set(key, value) }) };
-  const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: () => "2026-11-28",
+  const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: formatPilotDate, parseDate: parsePilotDate,
     computeHmacSha256Signature: hmac, Charset: { UTF_8: "UTF-8" } };
   const ContentService = { MimeType: { JSON: "json" }, createTextOutput: (text) => ({ setMimeType: () => JSON.parse(text) }) };
   const quote = getQuote_;
@@ -149,19 +165,33 @@ new vm.Script(backend + `
   const pilotPost = (payload) => doPost({ postData: { contents: JSON.stringify(payload) } });
   assert.equal(pilotPost({ action: "pilotSession" }).active, false);
   const originalNow = Date.now;
-  const fixedNow = Date.parse("2026-11-30T13:59:59.000Z");
+  const fixedNow = Date.parse("2026-11-30T06:59:59.000Z");
   Date.now = () => fixedNow;
   props.setProperty(PILOT.ACTIVE, "SI");
   assert.equal(pilotPost({ action: "pilotSession" }).code, "PILOT_UNAVAILABLE");
   const pilotSecret = "ab".repeat(32);
   props.setProperty(PILOT.SECRET, pilotSecret);
   const currentPilot = pilotForTime_(pilotSecret, fixedNow);
+  assert.equal(currentPilot.period, "20261129");
+  assert.equal(currentPilot.expiresAt - currentPilot.startsAt, 24 * 3600000);
+  assert.equal(pilotForTime_(pilotSecret, Date.parse("2026-04-05T06:00:00Z")).expiresAt - Date.parse("2026-04-04T07:00:00Z"), 25 * 3600000);
+  assert.equal(pilotForTime_(pilotSecret, Date.parse("2026-09-06T05:00:00Z")).expiresAt - Date.parse("2026-09-05T08:00:00Z"), 23 * 3600000);
   const pass = pilotCode_(currentPilot);
   let publishedPilotRow;
-  writePilotKey_({ getRange: () => ({ setNumberFormat() {}, setValues: ([row]) => { publishedPilotRow = row; } }) }, currentPilot);
+  let pilotWriteCount = 0;
+  sheets.set(PILOT.SHEET, {
+    getLastRow: () => 2,
+    getRange: () => ({ getValues: () => [PILOT.HEADERS], setNumberFormat() {},
+      setValues: ([row]) => { publishedPilotRow = row; pilotWriteCount += 1; } })
+  });
+  rotarClavePiloto();
   assert.equal(publishedPilotRow[0], "SI");
   assert.equal(publishedPilotRow[1].replaceAll("-", ""), pass);
-  assert.equal(props.getProperty(PILOT.PUBLISHED_HOUR), String(currentPilot.hour));
+  assert.equal(publishedPilotRow[2], "29/11/2026 04:00 -0300");
+  assert.equal(publishedPilotRow[3], "30/11/2026 04:00 -0300");
+  assert.equal(props.getProperty(PILOT.PUBLISHED_PERIOD), currentPilot.period);
+  rotarClavePiloto();
+  assert.equal(pilotWriteCount, 1);
   assert.equal(doGet({ parameter: { health: "1" } }).pilotActive, true);
   assert.equal(doGet({ parameter: { config: "1" } }).code, "PILOT_ACCESS_REQUIRED");
   assert.equal(pilotPost({ action: "config" }).code, "PILOT_ACCESS_REQUIRED");
@@ -179,14 +209,21 @@ new vm.Script(backend + `
   assert.equal(pilotPost({ action: "lookupTracking", id: "TRF-20261130-4821", pilotSession }).code, "TRACKING_ACCESS_REQUIRED");
   assert.equal(pilotPost({ action: "pilotSession", pilotSession: pilotSession + "0" }).authorized, false);
   const signUp = pilotPost({ action: "pilotSignup", email: " QA@EXAMPLE.TEST ", pilotSession });
-  assert.equal(signUp.proof, "ps1." + currentPilot.hour + "." + pilotSign_(currentPilot, "signup:" + currentPilot.hour + ":qa@example.test"));
+  assert.equal(signUp.proof, "ps2." + currentPilot.period + "." + pilotSign_(currentPilot, "signup-day:" + currentPilot.period + ":qa@example.test"));
   Date.now = () => fixedNow + 1000;
   assert.equal(pilotPost({ action: "pilotSession", pilotSession }).authorized, false);
   assert.equal(pilotPost({ action: "pilotUnlock", code: pass }).code, "PILOT_BAD_KEY");
-  assert.equal(pilotPost({ action: "pilotUnlock", code: pilotCode_(pilotAccess_()) }).authorized, true);
+  rotarClavePiloto();
+  assert.equal(pilotWriteCount, 2);
+  assert.equal(publishedPilotRow[2], "30/11/2026 04:00 -0300");
+  assert.equal(publishedPilotRow[3], "01/12/2026 04:00 -0300");
+  const nextCode = publishedPilotRow[1];
+  assert.equal(pilotPost({ action: "pilotUnlock", code: nextCode }).authorized, true);
+  Date.now = () => fixedNow + 1000 + 3600000;
+  assert.equal(pilotPost({ action: "pilotUnlock", code: nextCode }).authorized, true);
   props.deleteProperty(PILOT.ACTIVE);
   props.deleteProperty(PILOT.SECRET);
-  props.deleteProperty(PILOT.PUBLISHED_HOUR);
+  props.deleteProperty(PILOT.PUBLISHED_PERIOD);
   Date.now = originalNow;
   sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS,
     ["TASA", "CLP", "VES", 1.05, "SI"],

@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.30.4";
+const WEB_RELEASE = "2026.11.30.5";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -151,7 +151,8 @@ window.transferAuditBridge = Object.freeze({
   hasListener: (id, event) => integrationListeners.has(id + ":" + event)
 });
 const PILOT_SESSION_KEY = "transferencias-express:pilot-session:v1";
-const PILOT_SESSION_PATTERN = /^pm1\.\d{1,9}\.[a-f0-9]{32}\.[a-f0-9]{64}$/;
+const PILOT_SESSION_PATTERN = /^(?:pm1\.\d{1,9}|pm2\.\d{8})\.[a-f0-9]{32}\.[a-f0-9]{64}$/;
+const MAX_PILOT_SESSION_MS = 25 * 60 * 60 * 1000;
 let pilotActive = false;
 let pilotToken = "";
 let pilotDeadline = 0;
@@ -3375,12 +3376,13 @@ async function checkPilotAccess(code) {
       return;
     }
     const accepted = result.pilotSession || stored;
-    if (pilotActive && (!PILOT_SESSION_PATTERN.test(accepted) || !Number.isFinite(result.expiresAt - result.serverTime) ||
-        result.expiresAt - result.serverTime < 1 || result.expiresAt - result.serverTime > 3600000)) throw new Error("Sesión inválida.");
+    const remaining = result.expiresAt - result.serverTime;
+    if (pilotActive && (!PILOT_SESSION_PATTERN.test(accepted) || !Number.isFinite(remaining) ||
+        remaining < 1 || remaining > MAX_PILOT_SESSION_MS)) throw new Error("Sesión inválida.");
     clearTimeout(pilotTimer);
     savePilotToken(pilotActive ? accepted : "");
     if (pilotActive) {
-      pilotDeadline = requestStarted + (result.expiresAt - result.serverTime);
+      pilotDeadline = requestStarted + remaining;
       if (!currentPilotToken()) {
         checkPilotExpiration();
         return;
