@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.30.1";
+const API_RELEASE = "2026.11.30.2";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -115,6 +115,12 @@ const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
 const KEY_PATTERN = /^[a-f0-9]{32}$/;
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const PHONE_PATTERN = /^\+(?:56\d{9}|1\d{10}|(?:58|57)\d{10}|51\d{9}|55\d{10,11})$/;
+const PILOT = Object.freeze({
+  SHEET: "Acceso_Piloto", ACTIVE: "TRANSFERENCIAS_PILOT_ACTIVE", SECRET: "TRANSFERENCIAS_PILOT_SECRET",
+  PUBLISHED_HOUR: "TRANSFERENCIAS_PILOT_PUBLISHED_HOUR", HOUR_MS: 3600000,
+  HEADERS: ["Modo piloto", "Clave vigente", "Válida desde", "Vence a las (hora de Chile)"],
+  CONTROL_ACTIONS: ["pilotSession", "pilotUnlock", "pilotSignup", "config"]
+});
 const TRACKING_RECOVERY = Object.freeze({
   QUEUE_KEY: "TRANSFERENCIAS_TRACKING_RECOVERY_QUEUE",
   LIMIT_KEY: "TRANSFERENCIAS_TRACKING_RECOVERY_LIMIT",
@@ -175,7 +181,19 @@ function doPost(event) {
   let screen = "revision";
   try {
     const { payload, length } = parseRequest_(event);
-    if (payload.action === "diagnostic") return json_(receiveDiagnostic_(payload, length));
+    const pilot = pilotAccess_();
+    if (payload.action === "pilotSession" || payload.action === "pilotUnlock") {
+      return json_(length <= 512 ? pilotEntry_(payload, pilot) : failure_("INVALID_REQUEST", "Revisa el acceso de prueba."));
+    }
+    if (pilot && !validPilotSession_(pilot, payload.pilotSession)) return json_(pilotRequired_());
+    if (payload.action === "pilotSignup") {
+      return json_(pilot && length <= 768 ? pilotSignup_(pilot, payload.email) : failure_("INVALID_REQUEST", "Revisa el registro de prueba."));
+    }
+    if (payload.action === "config") return json_({ ok: true, ...readOperationalSettings_(getSheet_().getParent()) });
+    if (payload.action === "diagnostic") {
+      if (pilot) delete payload.pilotSession;
+      return json_(receiveDiagnostic_(payload, length));
+    }
     if (payload.action === "lookupTracking" || payload.action === "recoverTracking") {
       screen = "seguimiento";
       if (length > 512) return json_(failure_("INVALID_REQUEST", "Revisa los datos ingresados."));
@@ -260,13 +278,15 @@ function doGet(event) {
         demo: Boolean(book.getSheetByName(QA_SETTINGS_SHEET_NAME) && book.getSheetByName(QA_ACCOUNTS_SHEET_NAME)),
         incidentes: Boolean(book.getSheetByName(INCIDENT_SHEET_NAME))
       };
-      return json_({ ok: Object.values(checks).every(Boolean), version: API_RELEASE, checks });
+      return json_({ ok: Object.values(checks).every(Boolean), version: API_RELEASE, checks,
+        pilotActive: isPilotActive_() });
     } catch {
       return json_({ ok: false, version: API_RELEASE, code: "HEALTH_ERROR" });
     }
   }
   if (event?.parameter?.config === "1") {
     try {
+      if (isPilotActive_()) return json_(pilotRequired_());
       return json_({ ok: true, ...readOperationalSettings_(getSheet_().getParent()) });
     } catch (error) {
       return json_(apiError_(error, "cotizacion"));
@@ -276,6 +296,7 @@ function doGet(event) {
   if (!ID_PATTERN.test(id)) return json_(failure_("INVALID_REQUEST", "Ingresa un código con el formato TRF-AAAAMMDD-1234."));
 
   try {
+    if (isPilotActive_()) return json_(pilotRequired_());
     // Los clientes web anteriores enviaban la clave como depositToken.
     return json_(lookupTracking_(id, event?.parameter?.depositToken));
   } catch (error) {
@@ -383,7 +404,128 @@ function onOpen() {
   if (!book || !book.getSheetByName(QA_SHEET_NAME)) return;
   SpreadsheetApp.getUi().createMenu("Pruebas Express")
     .addItem("Ejecutar filas marcadas", "ejecutarPruebasSolicitudes")
+    .addItem("Actualizar clave del piloto", "publicarClavePiloto")
     .addToUi();
+}
+
+function activarAccesoPiloto() {
+  const props = PropertiesService.getScriptProperties();
+  const secret = props.getProperty(PILOT.SECRET);
+  if (!/^[a-f0-9]{64}$/.test(secret || "")) throw new Error("Configura TRANSFERENCIAS_PILOT_SECRET en las propiedades del script.");
+  if (!props.getProperty(CONFIG.SPREADSHEET_PROPERTY)) throw new Error("Ejecuta instalarTriggers primero.");
+  withLock_(() => {
+    const sheet = prepareOperationsSheet_(pilotBook_(), PILOT.SHEET, PILOT.HEADERS);
+    if (!ScriptApp.getProjectTriggers().some((trigger) => trigger.getHandlerFunction() === "rotarClavePiloto")) {
+      ScriptApp.newTrigger("rotarClavePiloto").timeBased().everyMinutes(5).create();
+    }
+    writePilotKey_(sheet, pilotForTime_(secret, Date.now()));
+    props.setProperty(PILOT.ACTIVE, "SI");
+  });
+}
+
+function desactivarAccesoPiloto() {
+  withLock_(() => {
+    const props = PropertiesService.getScriptProperties();
+    const sheet = pilotBook_().getSheetByName(PILOT.SHEET);
+    if (sheet) sheet.getRange(2, 1, 1, PILOT.HEADERS.length).setValues([["NO", "", "", ""]]);
+    for (const trigger of ScriptApp.getProjectTriggers()) {
+      if (trigger.getHandlerFunction() === "rotarClavePiloto") ScriptApp.deleteTrigger(trigger);
+    }
+    props.deleteProperty(PILOT.PUBLISHED_HOUR);
+    props.deleteProperty(PILOT.ACTIVE);
+  });
+}
+
+function rotarClavePiloto() {
+  const pilot = pilotAccess_();
+  if (pilot && PropertiesService.getScriptProperties().getProperty(PILOT.PUBLISHED_HOUR) !== String(pilot.hour)) publicarClavePiloto();
+}
+
+function publicarClavePiloto() {
+  withLock_(() => {
+    const pilot = pilotAccess_();
+    if (pilot) writePilotKey_(prepareOperationsSheet_(pilotBook_(), PILOT.SHEET, PILOT.HEADERS), pilot);
+  });
+}
+
+function pilotBook_() {
+  const id = PropertiesService.getScriptProperties().getProperty(CONFIG.SPREADSHEET_PROPERTY);
+  if (!id) throw new Error("Ejecuta instalarTriggers primero.");
+  return SpreadsheetApp.openById(id);
+}
+
+function writePilotKey_(sheet, pilot) {
+  sheet.getRange(2, 2).setNumberFormat("@");
+  const dateLabel = (time) => Utilities.formatDate(new Date(time), CONFIG.TIME_ZONE, "dd/MM/yyyy HH:mm Z");
+  sheet.getRange(2, 1, 1, PILOT.HEADERS.length).setValues([[
+    "SI", pilotCode_(pilot).match(/.{5}/g).join("-"), dateLabel(pilot.hour * PILOT.HOUR_MS), dateLabel(pilot.expiresAt)
+  ]]);
+  SpreadsheetApp.flush();
+  PropertiesService.getScriptProperties().setProperty(PILOT.PUBLISHED_HOUR, String(pilot.hour));
+}
+
+function isPilotActive_() {
+  return PropertiesService.getScriptProperties().getProperty(PILOT.ACTIVE) === "SI";
+}
+
+function pilotForTime_(secret, now) {
+  const hour = Math.floor(now / PILOT.HOUR_MS);
+  return { secret, now, hour, expiresAt: (hour + 1) * PILOT.HOUR_MS };
+}
+
+function pilotAccess_() {
+  if (!isPilotActive_()) return null;
+  const secret = PropertiesService.getScriptProperties().getProperty(PILOT.SECRET);
+  if (!/^[a-f0-9]{64}$/.test(secret || "")) {
+    const error = new Error("El acceso de prueba no está disponible. Avisa a operaciones.");
+    error.code = "PILOT_UNAVAILABLE";
+    throw error;
+  }
+  return pilotForTime_(secret, Date.now());
+}
+
+function pilotSign_(pilot, message) {
+  return Utilities.computeHmacSha256Signature(message, pilot.secret, Utilities.Charset.UTF_8)
+    .map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
+}
+
+function pilotCode_(pilot) {
+  return pilotSign_(pilot, "code:" + pilot.hour).slice(0, 20).toUpperCase();
+}
+
+function samePilotValue_(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return difference === 0;
+}
+
+function validPilotSession_(pilot, token) {
+  if (typeof token !== "string") return false;
+  const parts = /^pm1\.(\d{1,9})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
+  return Boolean(parts && parts[1] === String(pilot.hour) &&
+    samePilotValue_(parts[3], pilotSign_(pilot, `session:${parts[1]}:${parts[2]}`)));
+}
+
+function pilotEntry_(payload, pilot) {
+  if (!pilot) return { ok: true, active: false };
+  const state = { active: true, serverTime: pilot.now, expiresAt: pilot.expiresAt };
+  if (payload.action === "pilotSession") return { ok: true, ...state, authorized: validPilotSession_(pilot, payload.pilotSession) };
+  const code = typeof payload.code === "string" && payload.code.length <= 40 ? payload.code.replace(/[\s-]/g, "").toUpperCase() : "";
+  if (!samePilotValue_(code, pilotCode_(pilot))) return failure_("PILOT_BAD_KEY", "La clave es incorrecta o ya venció.", state);
+  const nonce = Utilities.getUuid().replace(/-/g, "");
+  const token = `pm1.${pilot.hour}.${nonce}.${pilotSign_(pilot, `session:${pilot.hour}:${nonce}`)}`;
+  return { ok: true, ...state, authorized: true, pilotSession: token };
+}
+
+function pilotSignup_(pilot, value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) return failure_("INVALID_REQUEST", "Revisa el correo de registro.");
+  return { ok: true, proof: `ps1.${pilot.hour}.${pilotSign_(pilot, `signup:${pilot.hour}:${email}`)}` };
+}
+
+function pilotRequired_() {
+  return failure_("PILOT_ACCESS_REQUIRED", "Ingresa la clave vigente para continuar con la prueba.");
 }
 
 function ejecutarPruebasSolicitudes() {
@@ -1350,7 +1492,8 @@ function parseRequest_(event) {
     invalid_("La solicitud debe contener JSON válido.");
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-      (payload.action !== "diagnostic" && (typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)))) {
+      (payload.action !== "diagnostic" && !PILOT.CONTROL_ACTIONS.includes(payload.action) &&
+        (typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)))) {
     invalid_("El código de solicitud es inválido.");
   }
   return { payload, length: body.length };
@@ -1667,6 +1810,7 @@ function failure_(code, error, extra = {}) {
 }
 
 function apiError_(error, screen) {
+  if (error.code === "PILOT_UNAVAILABLE") return failure_(error.code, error.message);
   if (error.code === "INVALID_REQUEST") return failure_(error.code, error.message);
   captureIncident_("API", "SERVER_ERROR", screen);
   return failure_("SERVER_ERROR", "No pudimos procesar la solicitud. Vuelve a intentarlo.");

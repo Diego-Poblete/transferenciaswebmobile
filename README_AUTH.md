@@ -42,6 +42,8 @@ Abre `?audit=1` en el sitio. El panel comprueba Supabase Auth, el contrato de la
 
 El diagnóstico usa lecturas de cero filas o recuentos y un POST de consulta de seguimiento sin clave. Una denegación `42501` confirma que la tabla existe y que el rol anónimo carece del permiso de lectura que el esquema reserva a las sesiones. En un navegador con sesión, el diagnóstico también valida los nombres de columnas. La prueba anónima se ejecuta por separado y prescinde del token de la sesión. Un recuento de cero describe qué puede ver ese rol en esa prueba. Para verificar el aislamiento entre usuarios, usa dos cuentas de prueba. [Permisos de la Data API](https://supabase.com/docs/guides/api/securing-your-api)
 
+Para restringir el registro y las solicitudes al equipo durante QA, activa el [acceso piloto con clave por hora](README_PILOTO.md).
+
 ## Seis pruebas con datos ficticios
 
 La [guía de pruebas móvil](https://diego-poblete.github.io/transferenciaswebmobile/qa.html) incluye 46 casos con datos para copiar, pasos y resultados esperados. Cubre el recorrido básico, cuentas de correo y Google, recuperación, invitados, dos cuentas separadas y cambio de dominio.

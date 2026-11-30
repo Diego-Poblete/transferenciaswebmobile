@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.30.3";
+const WEB_RELEASE = "2026.11.30.4";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -147,8 +147,17 @@ function bindIntegration(id, event, listener) {
 
 window.transferAuditBridge = Object.freeze({
   appsScriptUrl: CONFIG.GOOGLE_SCRIPT_URL,
+  pilotToken: currentPilotToken,
   hasListener: (id, event) => integrationListeners.has(id + ":" + event)
 });
+const PILOT_SESSION_KEY = "transferencias-express:pilot-session:v1";
+const PILOT_SESSION_PATTERN = /^pm1\.\d{1,9}\.[a-f0-9]{32}\.[a-f0-9]{64}$/;
+let pilotActive = false;
+let pilotToken = "";
+let pilotDeadline = 0;
+let pilotTimer;
+let pilotBusy = false;
+let appStarted = false;
 const wizard = $("wizard");
 const panels = [...document.querySelectorAll(".wizard-panel")];
 const stepMarkers = [...document.querySelectorAll(".step-marker")];
@@ -285,6 +294,8 @@ function reportDiagnostic(code, screen, elapsed) {
   if (now - (sentDiagnostics.get(key) || 0) < 120000) return;
   sentDiagnostics.set(key, now);
   const payload = { action: "diagnostic", code, screen, version: WEB_RELEASE };
+  const token = currentPilotToken();
+  if (token) payload.pilotSession = token;
   if (Number.isFinite(elapsed)) payload.ms = Math.max(0, Math.min(120000, Math.round(elapsed)));
   fetch(CONFIG.GOOGLE_SCRIPT_URL, {
     method: "POST",
@@ -601,9 +612,7 @@ function updatePaymentMethods() {
 async function getSiteSettings() {
   if (previewMode || !isConfigured() || Date.now() < settingsUntil) return siteSettings;
   if (!settingsRequest) {
-    const url = new URL(CONFIG.GOOGLE_SCRIPT_URL);
-    url.searchParams.set("config", "1");
-    settingsRequest = fetchJson(url, { cache: "no-store", credentials: "omit" }, 6000).then((result) => {
+    settingsRequest = postAppsScript({ action: "config" }, 8000).then((result) => {
       if (result?.ok && result.paymentMethods && result.manualRates) {
         siteSettings = {
           paymentMethods: result.paymentMethods, manualRates: result.manualRates,
@@ -1175,11 +1184,22 @@ function sameQuote(current, accepted) {
     current.day === accepted.day && current.rate === accepted.rate && current.commissionPercent === (accepted.commissionPercent ?? 0));
 }
 
-function postTrackingAction(payload, timeout, controller) {
+function sendAppsScript(payload, timeout, controller) {
   return fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
     method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify(payload), credentials: "omit", redirect: "follow", cache: "no-store"
   }, timeout, controller);
+}
+
+async function postAppsScript(payload, timeout, controller) {
+  const token = currentPilotToken();
+  const result = await sendAppsScript(token ? { ...payload, pilotSession: token } : payload, timeout, controller);
+  if (result?.code === "PILOT_ACCESS_REQUIRED" && (!currentPilotToken() || token === currentPilotToken())) {
+    pilotActive = true;
+    savePilotToken("");
+    showPilotGate("Ingresa la clave vigente para continuar.");
+  }
+  return result;
 }
 
 function confirmedRegistration(result, attempt) {
@@ -1188,7 +1208,7 @@ function confirmedRegistration(result, attempt) {
 
 async function lookupRegistration(attempt) {
   try {
-    const result = await postTrackingAction({ action: "lookupTracking", id: attempt.id, receiptToken: attempt.receiptToken }, 8000);
+    const result = await postAppsScript({ action: "lookupTracking", id: attempt.id, receiptToken: attempt.receiptToken }, 8000);
     return confirmedRegistration(result, attempt) ? result : null;
   } catch {
     return null;
@@ -1196,17 +1216,11 @@ async function lookupRegistration(attempt) {
 }
 
 function postRegistration(attempt, timeout) {
-  return fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify(attempt),
-    credentials: "omit",
-    redirect: "follow"
-  }, timeout).catch(() => null);
+  return postAppsScript(attempt, timeout).catch(() => null);
 }
 
 function isDefinitiveRegistration(result, attempt) {
-  return confirmedRegistration(result, attempt) || ["ID_CONFLICT", "INVALID_REQUEST", "TRACKING_ACCESS_REQUIRED"].includes(result?.code) ||
+  return confirmedRegistration(result, attempt) || ["ID_CONFLICT", "INVALID_REQUEST", "TRACKING_ACCESS_REQUIRED", "PILOT_ACCESS_REQUIRED"].includes(result?.code) ||
     (result?.code === "QUOTE_CHANGED" && validServerQuote(result.quote));
 }
 
@@ -1309,6 +1323,10 @@ async function registerTransfer() {
         const id = pendingAttempt.id;
         resetWizard();
         openTracking(id);
+        return;
+      }
+      if (result?.code === "PILOT_ACCESS_REQUIRED") {
+        showWizardMessage("Ingresa la clave vigente y pulsa «Verificar registro» para conservar la misma solicitud.");
         return;
       }
       throw new Error("Registro sin confirmación");
@@ -1722,13 +1740,7 @@ async function submitReceipt(event) {
     const attachment = receiptFormat === 2
       ? { fileName: file.name, mimeType, base64Data }
       : { fileBase64: base64Data };
-    const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "uploadReceipt", id, receiptToken, ...attachment }),
-      credentials: "omit",
-      redirect: "follow"
-    }, 30000, controller);
+    const result = await postAppsScript({ action: "uploadReceipt", id, receiptToken, ...attachment }, 30000, controller);
     if (receiptRequest !== controller) return;
     if (result?.ok && result.id === id && result.comprobanteRecibido && validTracking(result)) {
       if (performance.now() - started >= 6000) reportDiagnostic("RECEIPT_SLOW", "seguimiento", performance.now() - started);
@@ -1798,10 +1810,7 @@ async function downloadVoucher() {
   button.disabled = true;
   showVoucherMessage("Preparando el PDF del voucher…");
   try {
-    const result = await fetchJson(CONFIG.GOOGLE_SCRIPT_URL, {
-      method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, credentials: "omit", redirect: "follow",
-      body: JSON.stringify({ action: "downloadVoucher", id, receiptToken: trackingReceiptToken })
-    }, 30000, controller);
+    const result = await postAppsScript({ action: "downloadVoucher", id, receiptToken: trackingReceiptToken }, 30000, controller);
     if (voucherRequest !== controller) return;
     if (result?.code === "INVALID_VOUCHER_LINK") {
       showTrackingAccess();
@@ -1895,7 +1904,7 @@ async function recoverTracking(event) {
   $("tracking-recovery-submit").disabled = true;
   showTrackingRecoveryStatus("Solicitando enlace…");
   try {
-    const result = await postTrackingAction({ action: "recoverTracking", id: trackingId, email }, 15000, controller);
+    const result = await postAppsScript({ action: "recoverTracking", id: trackingId, email }, 15000, controller);
     if (trackingRecoveryRequest !== controller) return;
     if (result?.ok === true) {
       $("tracking-recovery-form").reset();
@@ -1984,7 +1993,7 @@ async function refreshTracking(manual = false) {
   const started = performance.now();
 
   try {
-    const result = await postTrackingAction({ action: "lookupTracking", id, receiptToken: trackingReceiptToken }, 20000, controller);
+    const result = await postAppsScript({ action: "lookupTracking", id, receiptToken: trackingReceiptToken }, 20000, controller);
     if (trackingRequest !== controller) return;
     if (result?.ok && result.id === id && validTracking(result)) {
       if (performance.now() - started >= 3000) reportDiagnostic("TRACKING_SLOW", "seguimiento", performance.now() - started);
@@ -2877,7 +2886,10 @@ bindIntegration("register-form", "submit", (event) => {
   }
   void runAuthAction($("register-submit"), "register-status", "Creando cuenta…", async () => {
     try {
-      const result = await transferAuth.signUp(name, $("reg-email").value.trim(), password);
+      const email = $("reg-email").value.trim().toLowerCase();
+      const signup = pilotActive ? await postAppsScript({ action: "pilotSignup", email }, 12000) : null;
+      if (pilotActive && !signup?.proof) throw new Error(signup?.error || "Vuelve a comprobar la clave de prueba.");
+      const result = await transferAuth.signUp(name, email, password, signup?.proof);
       if (result.session) enterAccount(result.user);
       else showProfileStatus("register-status", "Revisa tu correo para confirmar tu cuenta.");
     } finally { clearLoginSecrets($("register-modal")); }
@@ -2898,7 +2910,7 @@ $("forgot-password-btn").addEventListener("click", () => {
 for (const [id, status] of [["google-login-btn", "login-status"], ["google-register-btn", "register-status"]]) {
   $(id).addEventListener("click", () => {
     if (previewMode) showProfileStatus(status, previewAuthNotice);
-    else void runAuthAction($(id), status, "Conectando con Google…", () => transferAuth.google());
+    else if (!pilotActive) void runAuthAction($(id), status, "Conectando con Google…", () => transferAuth.google());
   });
 }
 $("reset-password-form").addEventListener("submit", (event) => {
@@ -3310,7 +3322,97 @@ document.addEventListener("visibilitychange", () => {
 });
 setInterval(refreshVisibleQuote, 30000);
 
+function currentPilotToken() {
+  return pilotActive && pilotDeadline > Date.now() ? pilotToken : "";
+}
+
+function savePilotToken(token) {
+  pilotToken = token;
+  try {
+    if (token) sessionStorage.setItem(PILOT_SESSION_KEY, token);
+    else sessionStorage.removeItem(PILOT_SESSION_KEY);
+  } catch { /* La sesión de prueba también funciona en memoria. */ }
+}
+
+function showPilotGate(message, checking = false, retry = false) {
+  const gate = $("pilot-gate");
+  const hostAllowsCredentials = window.isSecureContext && !location.hostname.endsWith(".github.io");
+  $("pilot-form").hidden = checking || !pilotActive || !hostAllowsCredentials;
+  $("pilot-retry").hidden = !retry;
+  if (pilotActive && !hostAllowsCredentials) message = "Abre la dirección de pruebas HTTPS que te compartió operaciones. Aquí puedes consultar la guía y usar la vista simulada.";
+  $("pilot-message").textContent = message;
+  if (!gate.open) {
+    gate.showModal();
+    $("pilot-title").focus();
+  }
+}
+
+function checkPilotExpiration() {
+  if (!pilotActive || !pilotToken || currentPilotToken()) return;
+  savePilotToken("");
+  showPilotGate("La clave venció. Pide a operaciones la nueva clave.");
+}
+
+async function checkPilotAccess(code) {
+  if (pilotBusy) return;
+  pilotBusy = true;
+  $("pilot-submit").disabled = true;
+  $("pilot-retry").disabled = true;
+  showPilotGate(code === undefined ? "Comprobando acceso…" : "Verificando clave…", code === undefined);
+  try {
+    let stored = pilotToken;
+    try { stored = stored || sessionStorage.getItem(PILOT_SESSION_KEY) || ""; } catch { /* Sesión en memoria. */ }
+    const requestStarted = Date.now();
+    const result = await sendAppsScript(code === undefined
+      ? { action: "pilotSession", pilotSession: PILOT_SESSION_PATTERN.test(stored) ? stored : "" }
+      : { action: "pilotUnlock", code }, 12000);
+    if (result?.active !== true && !(result?.ok === true && result.active === false)) throw new Error("Configuración del piloto sin respuesta.");
+    pilotActive = result.active;
+    if (pilotActive && result.authorized !== true) {
+      savePilotToken("");
+      showPilotGate(result.code === "PILOT_BAD_KEY" ? result.error : "");
+      if (code !== undefined) $("pilot-code").focus();
+      return;
+    }
+    const accepted = result.pilotSession || stored;
+    if (pilotActive && (!PILOT_SESSION_PATTERN.test(accepted) || !Number.isFinite(result.expiresAt - result.serverTime) ||
+        result.expiresAt - result.serverTime < 1 || result.expiresAt - result.serverTime > 3600000)) throw new Error("Sesión inválida.");
+    clearTimeout(pilotTimer);
+    savePilotToken(pilotActive ? accepted : "");
+    if (pilotActive) {
+      pilotDeadline = requestStarted + (result.expiresAt - result.serverTime);
+      if (!currentPilotToken()) {
+        checkPilotExpiration();
+        return;
+      }
+      pilotTimer = setTimeout(checkPilotExpiration, pilotDeadline - Date.now() + 10);
+    }
+    for (const id of ["google-login-btn", "google-register-btn", "google-login-divider"]) $(id).hidden = pilotActive;
+    $("pilot-gate").close();
+    startApp();
+  } catch {
+    showPilotGate("No pudimos comprobar el acceso. Vuelve a intentar.", true, true);
+  } finally {
+    $("pilot-form").reset();
+    $("pilot-submit").disabled = false;
+    $("pilot-retry").disabled = false;
+    pilotBusy = false;
+  }
+}
+
+$("pilot-gate").addEventListener("cancel", (event) => event.preventDefault());
+$("pilot-retry").addEventListener("click", () => void checkPilotAccess());
+$("pilot-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void checkPilotAccess($("pilot-code").value);
+});
+window.addEventListener("pageshow", checkPilotExpiration);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkPilotExpiration();
+});
+
 if (previewMode) {
+  $("app-header").hidden = false;
   const picker = $("preview-screen");
   for (const [id, scene] of Object.entries(PREVIEW_SCREENS)) picker.add(new Option(scene.label, id));
   $("preview-open").addEventListener("click", () => showPreview(picker.value));
@@ -3319,6 +3421,13 @@ if (previewMode) {
   fillPreviewWizard();
   showPreview(pageParams.get("preview"));
 } else {
+  void checkPilotAccess();
+}
+
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  $("app-header").hidden = false;
   window.addEventListener("error", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
   window.addEventListener("unhandledrejection", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
   const directId = pageParams.get("id");

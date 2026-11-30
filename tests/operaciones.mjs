@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -45,7 +45,8 @@ assert.equal(authWithConfig(projectUrl + "/rest/v1?not=allowed", "sb_publishable
 assert.equal(typeof authWithConfig("", "").runIntegrationAudit, "function");
 
 const sha256 = (value) => [...createHash("sha256").update(value).digest()];
-const context = vm.createContext({ assert, URL, webRelease, sha256, console: { warn() {} } });
+const hmac = (message, secret) => [...createHmac("sha256", secret).update(message).digest()];
+const context = vm.createContext({ assert, URL, webRelease, sha256, hmac, console: { warn() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -113,7 +114,8 @@ new vm.Script(backend + `
   };
   const PropertiesService = { getScriptProperties: () => props };
   const CacheService = { getScriptCache: () => ({ get: (key) => cacheData.get(key), put: (key, value) => cacheData.set(key, value) }) };
-  const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: () => "2026-11-28" };
+  const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: () => "2026-11-28",
+    computeHmacSha256Signature: hmac, Charset: { UTF_8: "UTF-8" } };
   const ContentService = { MimeType: { JSON: "json" }, createTextOutput: (text) => ({ setMimeType: () => JSON.parse(text) }) };
   const quote = getQuote_;
   getQuote_ = (origin, destination, manual, demo) => demo
@@ -144,6 +146,48 @@ new vm.Script(backend + `
   assert.ok(!outputs[4].data[6].includes("FICTICIO-Z"));
   assert.equal(events.length, 0);
   assert.equal(doGet({ parameter: { health: "1" } }).ok, true);
+  const pilotPost = (payload) => doPost({ postData: { contents: JSON.stringify(payload) } });
+  assert.equal(pilotPost({ action: "pilotSession" }).active, false);
+  const originalNow = Date.now;
+  const fixedNow = Date.parse("2026-11-30T13:59:59.000Z");
+  Date.now = () => fixedNow;
+  props.setProperty(PILOT.ACTIVE, "SI");
+  assert.equal(pilotPost({ action: "pilotSession" }).code, "PILOT_UNAVAILABLE");
+  const pilotSecret = "ab".repeat(32);
+  props.setProperty(PILOT.SECRET, pilotSecret);
+  const currentPilot = pilotForTime_(pilotSecret, fixedNow);
+  const pass = pilotCode_(currentPilot);
+  let publishedPilotRow;
+  writePilotKey_({ getRange: () => ({ setNumberFormat() {}, setValues: ([row]) => { publishedPilotRow = row; } }) }, currentPilot);
+  assert.equal(publishedPilotRow[0], "SI");
+  assert.equal(publishedPilotRow[1].replaceAll("-", ""), pass);
+  assert.equal(props.getProperty(PILOT.PUBLISHED_HOUR), String(currentPilot.hour));
+  assert.equal(doGet({ parameter: { health: "1" } }).pilotActive, true);
+  assert.equal(doGet({ parameter: { config: "1" } }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "config" }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ id: "TRF-20261130-4821" }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "lookupTracking", id: "TRF-20261130-4821" }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "uploadReceipt", id: "TRF-20261130-4821" }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "downloadVoucher", id: "TRF-20261130-4821" }).code, "PILOT_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "pilotUnlock", code: "incorrecta" }).code, "PILOT_BAD_KEY");
+  const unlocked = pilotPost({ action: "pilotUnlock", code: pass.toLowerCase().match(/.{5}/g).join("-") });
+  assert.equal(unlocked.authorized, true);
+  assert.equal(unlocked.expiresAt, fixedNow + 1000);
+  assert.equal(JSON.stringify(unlocked).includes(pass), false);
+  const pilotSession = unlocked.pilotSession;
+  assert.equal(pilotPost({ action: "config", pilotSession }).ok, true);
+  assert.equal(pilotPost({ action: "lookupTracking", id: "TRF-20261130-4821", pilotSession }).code, "TRACKING_ACCESS_REQUIRED");
+  assert.equal(pilotPost({ action: "pilotSession", pilotSession: pilotSession + "0" }).authorized, false);
+  const signUp = pilotPost({ action: "pilotSignup", email: " QA@EXAMPLE.TEST ", pilotSession });
+  assert.equal(signUp.proof, "ps1." + currentPilot.hour + "." + pilotSign_(currentPilot, "signup:" + currentPilot.hour + ":qa@example.test"));
+  Date.now = () => fixedNow + 1000;
+  assert.equal(pilotPost({ action: "pilotSession", pilotSession }).authorized, false);
+  assert.equal(pilotPost({ action: "pilotUnlock", code: pass }).code, "PILOT_BAD_KEY");
+  assert.equal(pilotPost({ action: "pilotUnlock", code: pilotCode_(pilotAccess_()) }).authorized, true);
+  props.deleteProperty(PILOT.ACTIVE);
+  props.deleteProperty(PILOT.SECRET);
+  props.deleteProperty(PILOT.PUBLISHED_HOUR);
+  Date.now = originalNow;
   sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS,
     ["TASA", "CLP", "VES", 1.05, "SI"],
     ["TASA", "USD", "VES", 999, "NO"],

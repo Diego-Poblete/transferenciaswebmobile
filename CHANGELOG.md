@@ -2,6 +2,10 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.30.4 · Web y 2026.11.30.2 · API
+
+- Acceso piloto opcional con clave por hora en `Acceso_Piloto`, validación de solicitudes en Apps Script y controles de registro y datos de cuenta en Supabase.
+
 ## 2026.11.30.3 · Web
 
 - Diagnóstico de solo lectura con `?audit=1` para Supabase, acceso anónimo, Apps Script y eventos del frontend.

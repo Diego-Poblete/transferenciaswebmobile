@@ -71,6 +71,15 @@ window.transferAuth = (() => {
         const { url, key } = publicConfig();
         if (typeof createClient !== "function") throw new Error("El SDK de Supabase no está disponible.");
         client = createClient(url, key, {
+          global: {
+            fetch: (input, init) => {
+              const token = window.transferAuditBridge?.pilotToken?.();
+              if (!token || !String(input.url ?? input).startsWith(url + "/rest/v1/")) return fetch(input, init);
+              const headers = new Headers(init?.headers ?? input.headers);
+              headers.set("x-te-pilot-session", token);
+              return fetch(input, { ...init, headers });
+            }
+          },
           auth: {
             flowType: "pkce", storage: tabStorage(),
             detectSessionInUrl: (url) => !url.searchParams.has("id") &&
@@ -121,6 +130,8 @@ window.transferAuth = (() => {
   function supabaseAuditHeaders(config, token = "") {
     const headers = { apikey: config.key };
     if (token || config.legacy) headers.Authorization = "Bearer " + (token || config.key);
+    const pilotToken = token && window.transferAuditBridge?.pilotToken?.();
+    if (pilotToken) headers["x-te-pilot-session"] = pilotToken;
     return headers;
   }
 
@@ -192,7 +203,8 @@ window.transferAuth = (() => {
       method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "lookupTracking", id: "TRF-20000101-0000" })
     });
-    if (!tracking.ok || tracking.data?.code !== "TRACKING_ACCESS_REQUIRED" || tracking.data?.ok !== false) {
+    const expected = health.data.pilotActive ? "PILOT_ACCESS_REQUIRED" : "TRACKING_ACCESS_REQUIRED";
+    if (!tracking.ok || tracking.data?.code !== expected || tracking.data?.ok !== false) {
       return { ok: false, detail: "API " + checkedVersion + " · el seguimiento privado no respondió con el contrato esperado." };
     }
     return { ok: true, detail: "API " + checkedVersion + " · planilla disponible y POST de seguimiento protegido." };
@@ -292,8 +304,8 @@ window.transferAuth = (() => {
   return Object.freeze({
     status, watch,
     signIn: (email, password) => method("signInWithPassword", { email, password }),
-    signUp: (fullName, email, password) => method("signUp", {
-      email, password, options: { data: { full_name: fullName }, emailRedirectTo: returnUrl() }
+    signUp: (fullName, email, password, pilotProof) => method("signUp", {
+      email, password, options: { data: { full_name: fullName, ...(pilotProof ? { pilot_proof: pilotProof } : {}) }, emailRedirectTo: returnUrl() }
     }),
     google: () => method("signInWithOAuth", { provider: "google", options: { redirectTo: returnUrl() } }),
     sendReset: (email) => connect().then((api) => api.auth.resetPasswordForEmail(email, { redirectTo: returnUrl() })).then(value),

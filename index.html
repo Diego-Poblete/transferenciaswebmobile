@@ -7,13 +7,13 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.11.30.3">
-  <script defer src="auth.js?v=2026.11.30.3"></script>
-  <script defer src="app.js?v=2026.11.30.3"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.11.30.4">
+  <script defer src="auth.js?v=2026.11.30.4"></script>
+  <script defer src="app.js?v=2026.11.30.4"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
-    <header class="app-header">
+    <header id="app-header" class="app-header" hidden>
       <div class="header-row">
         <a class="brand min-h-[48px]" id="home-link" href="./" aria-label="Transferencias Express, inicio">
           <span class="brand-mark" aria-hidden="true">⇄</span>
@@ -270,7 +270,7 @@
           <button class="button btn-amber-glow" id="login-submit" type="submit">Iniciar sesión</button>
           <button class="button btn-glass-secondary" id="forgot-password-btn" type="button">¿Olvidaste tu contraseña?</button>
         </form>
-        <div class="account-divider">o continúa con</div>
+        <div class="account-divider" id="google-login-divider">o continúa con</div>
         <button id="google-login-btn" class="button btn-glass-secondary account-wide" type="button">
           <svg class="account-google-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21.6 12.2c0-.7-.1-1.4-.2-2.1H12v4h5.4a4.6 4.6 0 0 1-2 2.9v2h3.3c1.9-1.8 2.9-4 2.9-6.8ZM12 22c2.7 0 5-.9 6.7-2.5l-3.3-2.5c-.9.6-2 .9-3.4.9-2.6 0-4.8-1.8-5.5-4.1H3.1v2.6A10 10 0 0 0 12 22ZM6.5 13.8a6 6 0 0 1 0-3.6V7.6H3.1a10 10 0 0 0 0 8.8l3.4-2.6ZM12 6c1.5 0 2.9.6 4 1.6l3-3A10 10 0 0 0 12 2a10 10 0 0 0-8.9 5.6l3.4 2.6C7.2 7.8 9.4 6 12 6Z"/></svg>
           Continuar con Google
@@ -545,6 +545,21 @@
       </section>
       <noscript><p class="notice">Activa JavaScript para cotizar y consultar tus transferencias.</p></noscript>
     </main>
+    <dialog id="pilot-gate" class="glass-modal account-modal pilot-modal" aria-labelledby="pilot-title">
+      <header class="section-heading">
+        <h2 id="pilot-title" tabindex="-1">Acceso de prueba</h2>
+        <p id="pilot-description">Pide a operaciones la clave vigente. Cambia al comenzar cada hora.</p>
+      </header>
+      <form id="pilot-form" class="field-stack" hidden>
+        <label class="field" for="pilot-code">Clave de prueba
+          <input id="pilot-code" class="glass-input" type="password" maxlength="40" autocomplete="off" spellcheck="false" required>
+        </label>
+        <button id="pilot-submit" class="button btn-amber-glow" type="submit">Abrir Transferencias Express</button>
+      </form>
+      <p id="pilot-message" class="profile-status" role="status"></p>
+      <button id="pilot-retry" class="button btn-glass-secondary account-wide" type="button" hidden>Volver a comprobar</button>
+      <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
+    </dialog>
     <dialog id="integration-audit" class="glass-modal account-modal audit-modal" aria-labelledby="audit-title">
       <div class="account-dialog-header">
         <h2 id="audit-title" tabindex="-1">Diagnóstico de integración</h2>
@@ -557,7 +572,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.11.30.3</footer>
+    <footer class="site-version">Versión web 2026.11.30.4</footer>
   </div>
 </body>
 </html>
