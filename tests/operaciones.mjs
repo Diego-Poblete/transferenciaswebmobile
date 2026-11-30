@@ -6,6 +6,8 @@ import vm from "node:vm";
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const backend = read("Code.gs");
 const frontend = read("app.js");
+const auth = read("auth.js");
+const schema = read("supabase_schema.sql");
 const html = read("index.html");
 const apiRelease = backend.match(/const API_RELEASE = "([^"]+)"/)?.[1];
 const webRelease = frontend.match(/const WEB_RELEASE = "([^"]+)"/)?.[1];
@@ -13,10 +15,34 @@ const releaseFormat = /^20\d{2}\.\d{2}\.\d{2}\.\d{1,3}$/;
 assert.match(apiRelease, releaseFormat);
 assert.match(webRelease, releaseFormat);
 assert.ok(html.includes(`src="app.js?v=${webRelease}"`));
+assert.ok(html.indexOf(`src="auth.js?v=${webRelease}"`) >= 0 &&
+  html.indexOf(`src="auth.js?v=${webRelease}"`) < html.indexOf(`src="app.js?v=${webRelease}"`));
 assert.ok(html.includes(`href="styles.css?v=${webRelease}"`));
 assert.ok(html.includes(`Versión web ${webRelease}</footer>`));
 assert.doesNotMatch(backend, /\|\|=|&&=|\?\?=/);
 new vm.Script(frontend);
+new vm.Script(auth);
+for (const table of ["profiles", "saved_recipients", "user_transfers"]) {
+  const select = new RegExp('^ *' + table + ': "([^"]+)"', "m").exec(auth)?.[1];
+  const declaration = new RegExp("create table if not exists public\\." + table + " \\(([\\s\\S]*?)\\n\\);").exec(schema)?.[1];
+  assert.ok(select && declaration, "Falta el contrato de " + table);
+  for (const column of select.split(",")) assert.match(declaration, new RegExp("^  " + column + " ", "m"));
+}
+const authWithConfig = (url, key) => {
+  const source = auth.replace(/(SUPABASE_URL:\s*)"[^"]*"/, "$1" + JSON.stringify(url))
+    .replace(/(SUPABASE_ANON_KEY:\s*)"[^"]*"/, "$1" + JSON.stringify(key));
+  const window = { location: new URL("http://localhost:8000/") };
+  vm.runInNewContext(source, { window, URL, URLSearchParams, atob, document: { addEventListener() {} } });
+  return window;
+};
+const projectUrl = "https://demo.supabase.co";
+assert.equal(authWithConfig(projectUrl + "/rest/v1", "sb_publishable_test").transferAuth.status(), "ready");
+const fakeJwt = (role) => "eyJ." + Buffer.from(JSON.stringify({ role })).toString("base64url") + ".fake";
+assert.equal(authWithConfig(projectUrl, fakeJwt("anon")).transferAuth.status(), "ready");
+assert.equal(authWithConfig(projectUrl, fakeJwt("service_role")).transferAuth.status(), "config");
+assert.equal(authWithConfig(projectUrl, "sb_secret_test").transferAuth.status(), "config");
+assert.equal(authWithConfig(projectUrl + "/rest/v1?not=allowed", "sb_publishable_test").transferAuth.status(), "config");
+assert.equal(typeof authWithConfig("", "").runIntegrationAudit, "function");
 
 const sha256 = (value) => [...createHash("sha256").update(value).digest()];
 const context = vm.createContext({ assert, URL, webRelease, sha256, console: { warn() {} } });
@@ -297,6 +323,36 @@ new vm.Script(backend + `
   assert.ok(voucherHtml.includes("&lt;demo&gt;") && !voucherHtml.includes(order.recipientDocument) && !voucherHtml.includes(order.accountNumber));
   assert.ok(voucherHtml.includes("page-break-before: always"));
 
+  // Las notificaciones operativas se concentran en un correo sin datos de clientes.
+  const mailBeforeDigest = mail.length;
+  const digestRows = [
+    [order.id, new Date(), STATUSES[0]],
+    [otherId, new Date(), STATUSES[0]],
+    [legacyId, new Date(), STATUSES[1]]
+  ];
+  const digestSheet = {
+    getParent: () => ({ ...book, getUrl: () => "https://docs.google.com/spreadsheets/d/qa/edit" }),
+    getLastRow: () => 4, getSheetId: () => 42,
+    getRange: (_, column) => ({ getValues: () => column === COLUMN.ID ? digestRows : [[""], ["archivo"], [""]] })
+  };
+  getSheet_ = () => digestSheet;
+  enviarResumenOperativo();
+  enviarResumenOperativo();
+  assert.equal(mail.length, mailBeforeDigest + 1);
+  const digest = mail.at(-1);
+  assert.equal(digest[0], OPERATIONS_DIGEST_EMAIL);
+  assert.ok(digest[2].includes("Comprobantes por revisar: 1") && digest[2].includes("Pagos confirmados pendientes de envío: 1"));
+  assert.ok(!digest[2].includes(order.id) && !digest[2].includes(order.senderEmail));
+  const ccOrder = { ...order, recipientEmail: "destinatario@example.test" };
+  sendPendingEmails_(digestSheet, 2, ccOrder, note);
+  assert.equal(mail.at(-1)[0], order.senderEmail);
+  assert.equal(mail.at(-1)[3].cc, undefined);
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS, ["CORREO_OPERACIONES", "", "", "operaciones@example.test", "NO"],
+    ["COPIA_DESTINATARIO", "", "", "", "SI"]]));
+  assert.equal(readNotificationSettings_(book).operatorEmail, "");
+  sendPendingEmails_(digestSheet, 2, ccOrder, {});
+  assert.equal(mail.at(-1)[3].cc, ccOrder.recipientEmail);
+
   const settlementEvents = [];
   const closingSheet = {
     getName: () => CONFIG.SHEET_NAME, getParent: () => book, getLastRow: () => 2,
@@ -321,4 +377,4 @@ new vm.Script(backend + `
   assert.ok(settlementEvents[2][1].includes("98.000,00 VES"));
   assert.equal(settlementEvents[3][0], "mail");
 `, { filename: "Code.gs" }).runInContext(context);
-console.log("Versión, operación, seguimiento privado, recuperación y deduplicación correctas.");
+console.log("Versión, operación, seguimiento, recuperación y resumen de correo correctos.");

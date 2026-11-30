@@ -66,6 +66,10 @@ La barra inferior `.action-bar.tracking-bar` usa cristal reforzado con `--glass-
 
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
+La portada de acceso presenta las opciones de cuenta y envío como invitado en una `.card.glass-surface`. El registro, el inicio de sesión y la recuperación usan diálogos nativos `.glass-modal`, campos `.glass-input` y mensajes `role="status"`. La vista de prueba abre los mismos diálogos sin conectar con el proveedor de identidad.
+
+El menú de cuenta coloca **Mis datos**, **Destinatarios** y **Mis envíos** en una barra accesible con controles táctiles y navegación por flechas. Usa tarjetas `.card.glass-surface` para cada destinatario y envío. El selector de agenda conserva los desplegables de banco y el diseño del formulario de destino.
+
 El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
 
 La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.

@@ -4,14 +4,14 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.11.29.7** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.11.30.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
 
 ### Cuando haya cambios de API
 
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
-4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.29.4"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
+4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.11.30.1"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`.
 5. Ejecuta las filas de prueba después de activar la API. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Ejecuta solicitudes ficticias

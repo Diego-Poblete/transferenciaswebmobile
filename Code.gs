@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.29.4";
+const API_RELEASE = "2026.11.30.1";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -64,6 +64,8 @@ const ORDER_FINANCE_HEADERS = [
   "Comisión %", "Monto comisión", "Total a depositar", "Monto final transferido", "Referencia de envío"
 ];
 const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
+const OPERATIONS_DIGEST_EMAIL = "angel.gago.ag@gmail.com";
+const OPERATIONS_DIGEST_DAY = "TRANSFERENCIAS_OPERATIONS_DIGEST_DAY";
 const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
@@ -162,6 +164,10 @@ function instalarTriggers() {
         trigger.getEventType() === ScriptApp.EventType.CLOCK)) {
       ScriptApp.newTrigger("procesarRecuperacionesSeguimiento").timeBased().everyMinutes(5).create();
     }
+    if (!triggers.some((trigger) => trigger.getHandlerFunction() === "enviarResumenOperativo" &&
+        trigger.getEventType() === ScriptApp.EventType.CLOCK)) {
+      ScriptApp.newTrigger("enviarResumenOperativo").timeBased().everyDays(1).atHour(9).inTimezone(CONFIG.TIME_ZONE).create();
+    }
   });
 }
 
@@ -234,7 +240,6 @@ function doPost(event) {
       }
       writeOrder_(sheet, index, order, note);
       sendInitialTracking_(sheet, index, order, note, payload.receiptToken);
-      sendPendingEmails_(sheet, index, order, note);
       return publicOrder_(order, note, true, orderContact_(sheet, index));
     }));
   } catch (error) {
@@ -335,7 +340,7 @@ function reintentarCorreosDeFilaActiva() {
   withLock_(() => {
     const order = readOrder_(sheet, index);
     if (!ID_PATTERN.test(order.id)) throw new Error("La fila seleccionada no tiene un ID de solicitud.");
-    sendPendingEmails_(sheet, index, order, readNote_(sheet, index), true);
+    sendPendingEmails_(sheet, index, order, readNote_(sheet, index));
   });
 }
 
@@ -704,6 +709,34 @@ function prepareOperationalSettings_(spreadsheet) {
   }
   prepareCommissionSetting_(sheet);
   preparePaymentMethodExamples_(sheet);
+  prepareNotificationSettings_(sheet);
+}
+
+function prepareNotificationSettings_(sheet) {
+  const last = sheet.getLastRow();
+  const types = sheet.getRange(1, 1, last, 1).getValues().flat();
+  const rows = [
+    ["CORREO_OPERACIONES", "", "", OPERATIONS_DIGEST_EMAIL, "SI"],
+    ["COPIA_DESTINATARIO", "", "", "", "NO"]
+  ].filter(([type]) => !types.includes(type));
+  if (!rows.length) return;
+  const capacity = sheet.getMaxRows();
+  if (last + rows.length > capacity) sheet.insertRowsAfter(capacity, last + rows.length - capacity);
+  sheet.getRange(last + 1, 1, rows.length, SETTINGS_HEADERS.length).setValues(rows);
+}
+
+function readNotificationSettings_(book) {
+  const sheet = book.getSheetByName(CONFIG.SETTINGS_SHEET_NAME);
+  const last = sheet?.getLastRow() || 0;
+  const rows = last > 1 ? sheet.getRange(2, 1, last - 1, SETTINGS_HEADERS.length).getValues() : [];
+  const operatorRow = rows.find(([type]) => type === "CORREO_OPERACIONES");
+  const ccRow = rows.find(([type]) => type === "COPIA_DESTINATARIO");
+  const isActive = (row) => row?.[4] === true || String(row?.[4] || "").trim().toUpperCase() === "SI";
+  const candidate = operatorRow ? String(operatorRow[3]).trim().toLowerCase() : OPERATIONS_DIGEST_EMAIL;
+  return {
+    operatorEmail: (!operatorRow || isActive(operatorRow)) && EMAIL_PATTERN.test(candidate) ? candidate : "",
+    copyRecipient: isActive(ccRow)
+  };
 }
 
 function preparePaymentMethodExamples_(sheet) {
@@ -1070,7 +1103,6 @@ function uploadReceipt_(payload) {
     ensureOrderPaymentColumns_(sheet);
     const receiptCell = sheet.getRange(index, ORDER_RECEIPT_COLUMN);
     if (receiptCell.getValue() !== note.receiptUrl) receiptCell.setValue(note.receiptUrl);
-    sendPendingEmails_(sheet, index, order, note);
     return publicOrder_(order, note, true, orderContact_(sheet, index));
   });
 }
@@ -1490,63 +1522,49 @@ function hyperlink_(link, label) {
   return `=HYPERLINK("${link}","${label}")`;
 }
 
-function linkFromColumn_(sheet, index, column) {
-  const formula = sheet.getRange(index, column).getFormula();
-  const match = /^=HYPERLINK\("(https:\/\/wa\.me\/[1-9]\d{6,14}\?text=[^"]+)"\s*[,;]/i.exec(formula);
-  if (match) return match[1];
-  const links = whatsAppLinks_(readOrder_(sheet, index));
-  return links[column === COLUMN.CONFIRM_WHATSAPP ? 0 : 1];
-}
-
-function sendPendingEmails_(sheet, index, order, note, retryExisting = false) {
-  const completed = order.status === STATUSES[2] && (!note.requireFinalAmount || voucherReady_(order, note));
-  const pendingReceived = (note.requestKey || retryExisting) && !note.operatorReceived;
-  const pendingReceipt = note.receiptUrl && !note.operatorReceipt;
-  const pendingCompleted = completed && !note.operatorCompleted;
-  let operators = [];
-  if (pendingReceived || pendingReceipt || pendingCompleted) {
-    try {
-      operators = readOperators_(sheet.getParent());
-    } catch {
-      saveServerIncident_(sheet.getParent(), "OPERATOR_SETTINGS_ERROR", "seguimiento");
-    }
-  }
-
-  if (pendingReceived) {
-    sendOperatorEmails_(sheet, index, note, "operatorReceived", operators, (operator) =>
-      emailOperatorReceived_(order, linkFromColumn_(sheet, index, COLUMN.CONFIRM_WHATSAPP), operator, note.depositAccount));
-  }
-  if (pendingReceipt) {
-    sendOperatorEmails_(sheet, index, note, "operatorReceipt", operators, (operator) =>
-      sendEmail_(operator.email, `Comprobante de pago recibido ${order.id}`, "Comprobante pendiente de revisión",
-        `Revisa el archivo y verifica el abono. Cuando confirmes el pago, cambia la solicitud ${order.id} a ${STATUSES[1]} en Solicitudes.`,
-        [], { label: "Abrir comprobante en Drive", url: note.receiptUrl, color: "#4338ca" }));
-  }
-  if (completed) {
-    sendOnce_(sheet, index, note, "clientCompleted", () => emailClientCompleted_(order));
-  }
-  if (pendingCompleted) {
-    sendOperatorEmails_(sheet, index, note, "operatorCompleted", operators, (operator) =>
-      emailOperatorCompleted_(order, linkFromColumn_(sheet, index, COLUMN.FINAL_WHATSAPP), operator));
+function enviarResumenOperativo() {
+  const sheet = getSheet_();
+  const book = sheet.getParent();
+  try {
+    withLock_(() => {
+      const day = Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd");
+      const props = PropertiesService.getScriptProperties();
+      const { operatorEmail } = readNotificationSettings_(book);
+      const last = sheet.getLastRow();
+      if (!operatorEmail || last < 2 || props.getProperty(OPERATIONS_DIGEST_DAY) === day) return;
+      const orders = sheet.getRange(2, COLUMN.ID, last - 1, COLUMN.STATUS).getValues();
+      const receipts = sheet.getRange(2, ORDER_RECEIPT_COLUMN, last - 1, 1).getValues();
+      const counts = { waitingForPayment: 0, receiptsToReview: 0, readyToSend: 0 };
+      orders.forEach(([id, , status], index) => {
+        if (!ID_PATTERN.test(id)) return;
+        const stage = normalizeStatus_(status);
+        if (stage === STATUSES[1]) counts.readyToSend += 1;
+        if (stage === STATUSES[0]) {
+          if (receipts[index][0]) counts.receiptsToReview += 1;
+          else counts.waitingForPayment += 1;
+        }
+      });
+      if (!counts.waitingForPayment && !counts.receiptsToReview && !counts.readyToSend) return;
+      sendEmail_(operatorEmail, `Resumen operativo · ${day}`, "Solicitudes pendientes",
+        "En Solicitudes puedes revisar cada operación, abrir sus comprobantes y contactar al cliente.", [["Por revisar", [
+          ["Esperando pago o comprobante", String(counts.waitingForPayment)],
+          ["Comprobantes por revisar", String(counts.receiptsToReview)],
+          ["Pagos confirmados pendientes de envío", String(counts.readyToSend)]
+        ]]], { label: "Abrir Solicitudes", url: book.getUrl() + "#gid=" + sheet.getSheetId(), color: "#4338ca" });
+      props.setProperty(OPERATIONS_DIGEST_DAY, day);
+    });
+  } catch (error) {
+    saveServerIncident_(book, "OPERATIONS_DIGEST_ERROR", "seguimiento");
+    throw error;
   }
 }
 
-function sendOperatorEmails_(sheet, index, note, event, operators, send) {
-  if (!operators.length) {
-    saveServerIncident_(sheet.getParent(), "NO_OPERATOR", "seguimiento");
-    return;
-  }
-  const deliveryKey = (operator) => event + ":" + operator.email;
-  for (const operator of operators) {
-    sendOnce_(sheet, index, note, deliveryKey(operator), () => send(operator));
-  }
-  if (operators.every((operator) => note[deliveryKey(operator)])) {
-    note[event] = new Date().toISOString();
-    try {
-      saveNote_(sheet, index, note);
-    } catch {
-      saveServerIncident_(sheet.getParent(), "MAIL_STATE_ERROR", "seguimiento");
-    }
+function sendPendingEmails_(sheet, index, order, note) {
+  if (order.status === STATUSES[2] && (!note.requireFinalAmount || voucherReady_(order, note))) {
+    sendOnce_(sheet, index, note, "clientCompleted", () => {
+      const { copyRecipient } = readNotificationSettings_(sheet.getParent());
+      emailClientCompleted_(order, copyRecipient);
+    });
   }
 }
 
@@ -1576,40 +1594,7 @@ function emailTrackingAccess_(id, email, token, recovered = false) {
     { label: "Abrir seguimiento privado", url: trackingUrl_(id, token), color: "#4338ca" });
 }
 
-function emailOperatorReceived_(order, link, operator, depositAccount) {
-  const sent = money_(order.originAmount, order.originCurrency);
-  const subject = `Nueva Solicitud ${order.id} - ${sent} a ${order.destinationCountry}`;
-  const sections = [
-    ["Solicitud", [
-      ["ID", order.id], ["Fecha y hora (Santiago)", Utilities.formatDate(order.date, CONFIG.TIME_ZONE, "dd/MM/yyyy HH:mm:ss")],
-      ["Estado", order.status]
-    ]],
-    ["Remitente", [
-      ["Nombre", order.senderName], ["Nacionalidad", order.senderNationality], ["Documento", order.senderDocument],
-      ["Correo", order.senderEmail], ["WhatsApp", order.senderPhone]
-    ]],
-    ["Transferencia", [
-      ["Envía", `${sent} (${order.originCountry})`], ["Tasa del día", rateText_(order)],
-      ...(order.commissionPercent > 0 ? [
-        ["Comisión", money_(order.commissionAmount, order.originCurrency)],
-        ["Total a depositar", money_(order.totalDue, order.originCurrency)]
-      ] : []),
-      ["Recibe", `${money_(order.destinationAmount, order.destinationCurrency)} (${order.destinationCountry})`],
-      ["Medio de pago", order.originBank], ["Titular del medio de pago", order.payerName],
-      ["Correo del medio de pago", order.payerEmail], ["Referencia", order.reference],
-      ["Cuenta de pago", depositAccount ? `${depositAccount.id} - ${depositAccount.bank} (${depositAccount.alias})` : "Coordinar con el remitente"]
-    ]],
-    ["Destinatario", [
-      ["Titular", order.recipientName], ["Documento", order.recipientDocument], ["Banco", order.recipientBank],
-      ["Tipo de cuenta", order.accountType], ["Cuenta", order.accountNumber], ["Correo", order.recipientEmail]
-    ]]
-  ];
-  sendEmail_(operator.email, subject, "Nueva solicitud de transferencia",
-    `Revisa los datos y coordina el pago con el remitente desde tu WhatsApp ${operator.phone}.`, sections,
-    { label: "Confirmar datos al cliente por WhatsApp", url: link, color: "#087744" });
-}
-
-function emailClientCompleted_(order) {
+function emailClientCompleted_(order, copyRecipient) {
   const subject = `¡Tu transferencia ${order.id} ya está lista! ✅`;
   const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino. El remitente puede descargar el voucher con su enlace privado.`;
   const sections = [["Datos del envío", [
@@ -1620,13 +1605,7 @@ function emailClientCompleted_(order) {
   ]]];
   sendEmail_(order.senderEmail, subject, "Transferencia completada", intro, sections,
     { label: "Recuperar enlace de seguimiento", url: trackingUrl_(order.id), color: "#4338ca" },
-    order.recipientEmail);
-}
-
-function emailOperatorCompleted_(order, link, operator) {
-  sendEmail_(operator.email, `Transferencia lista ${order.id} - Aviso por WhatsApp`,
-    "Transferencia lista para avisar", `La solicitud ${order.id} fue marcada como completada. Abre el enlace desde tu WhatsApp ${operator.phone}.`, [],
-    { label: "Avisar transferencia lista por WhatsApp", url: link, color: "#087744" });
+    copyRecipient ? order.recipientEmail : "");
 }
 
 function sendEmail_(to, subject, title, intro, sections, button, cc = "") {

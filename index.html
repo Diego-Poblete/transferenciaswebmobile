@@ -7,8 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.11.29.7">
-  <script defer src="app.js?v=2026.11.29.7"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.11.30.3">
+  <script defer src="auth.js?v=2026.11.30.3"></script>
+  <script defer src="app.js?v=2026.11.30.3"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -21,6 +22,7 @@
         <button type="button" id="lookup-toggle" class="header-button min-h-[48px]" aria-expanded="false" aria-controls="lookup-form">
           Seguir envío <span class="chevron" aria-hidden="true"></span>
         </button>
+        <button id="user-menu-btn" class="header-button account-menu-button min-h-[48px]" type="button" aria-haspopup="dialog">Entrar</button>
       </div>
       <form id="lookup-form" class="lookup-form" hidden>
         <label for="lookup-id">Código de solicitud</label>
@@ -48,7 +50,22 @@
           <button id="preview-open" class="button btn-amber-glow" type="button" aria-label="Ver pantalla de prueba">Ver</button>
         </div>
       </section>
-      <form id="wizard" class="wizard" novalidate>
+      <section id="auth-gate" class="access-view" aria-labelledby="access-title" hidden>
+        <header class="section-heading">
+          <h1 id="access-title" tabindex="-1">¿Cómo quieres continuar?</h1>
+          <p>Usa tu cuenta o empieza una transferencia como invitado.</p>
+        </header>
+        <div class="card glass-surface rounded-2xl field-stack">
+          <div class="access-choices">
+            <button id="open-login-btn" class="button button-primary btn-amber-glow min-h-[48px]" type="button" aria-haspopup="dialog">Iniciar sesión</button>
+            <button id="open-register-btn" class="button button-secondary btn-glass-secondary min-h-[48px]" type="button" aria-haspopup="dialog">Crear cuenta</button>
+          </div>
+          <p id="access-status" class="profile-status" role="status"></p>
+          <button id="confirm-account-email" class="button btn-amber-glow" type="button" hidden>Verificar enlace de correo</button>
+          <button id="continue-guest-btn" class="button button-secondary btn-glass-secondary min-h-[48px]" type="button">Continuar como invitado</button>
+        </div>
+      </section>
+      <form id="wizard" class="wizard" novalidate hidden>
         <div class="wizard-content">
           <nav aria-label="Progreso de la solicitud" class="wizard-nav">
             <ol class="stepper">
@@ -64,6 +81,7 @@
               <h1 id="sender-title" tabindex="-1">Tus datos personales</h1>
               <p>Usaremos tu WhatsApp para coordinar el pago y tu correo para confirmar el envío.</p>
             </header>
+            <button id="wizard-access" class="button btn-glass-secondary" type="button" hidden>Acceder a mi cuenta</button>
             <section id="saved-profile" class="card glass-surface profile-card" aria-labelledby="saved-profile-title" hidden>
               <h2 id="saved-profile-title">Datos guardados en este navegador</h2>
               <div class="review-actions">
@@ -166,6 +184,14 @@
               <h1 id="recipient-title" tabindex="-1">Datos del destinatario</h1>
               <p>Ingresa los datos de la cuenta donde se recibirá el dinero.</p>
             </header>
+            <label id="saved-recipient-field" class="card glass-surface field account-recipient-picker" hidden>
+              <span><span aria-hidden="true">⚡</span> Cargar destinatario guardado</span>
+              <span class="select-wrap">
+                <select id="saved-recipient-picker" class="glass-input text-base min-h-[48px]">
+                  <option value="">Selecciona un destinatario</option>
+                </select>
+              </span>
+            </label>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo o razón social del titular
                 <input id="recipient-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
@@ -209,6 +235,10 @@
                 <input id="recipient-email" class="glass-input text-base min-h-[48px]" type="email" autocomplete="section-destinatario email"
                   maxlength="254" autocapitalize="none" spellcheck="false">
               </label>
+              <label id="save-recipient-option" class="account-check" hidden>
+                <input id="save-recipient-toggle" type="checkbox" checked>
+                <span>Guardar este destinatario en mi agenda</span>
+              </label>
             </div>
           </section>
           <p id="wizard-message" class="notice" role="alert" hidden></p>
@@ -220,9 +250,115 @@
           </div>
         </div>
       </form>
+      <dialog id="login-modal" class="glass-modal account-modal" aria-labelledby="login-title">
+        <div class="account-dialog-header">
+          <h2 id="login-title">Iniciar sesión</h2>
+          <button class="button glass-close btn-glass-secondary" type="button" data-close-dialog aria-label="Cerrar inicio de sesión">×</button>
+        </div>
+        <form id="login-form" class="field-stack" method="dialog">
+          <label class="field">Correo electrónico
+            <input id="login-email" type="email" class="glass-input text-base min-h-[48px]" autocomplete="username" maxlength="254" required>
+          </label>
+          <div class="field">
+            <label for="login-password">Contraseña</label>
+            <div class="password-control">
+              <input id="login-password" type="password" class="glass-input text-base min-h-[48px]" autocomplete="current-password" maxlength="128" required>
+              <button class="button btn-glass-secondary" type="button" data-password="login-password" aria-label="Mostrar contraseña" aria-pressed="false">👁</button>
+            </div>
+          </div>
+          <button class="button btn-amber-glow" id="login-submit" type="submit">Iniciar sesión</button>
+          <button class="button btn-glass-secondary" id="forgot-password-btn" type="button">¿Olvidaste tu contraseña?</button>
+        </form>
+        <div class="account-divider">o continúa con</div>
+        <button id="google-login-btn" class="button btn-glass-secondary account-wide" type="button">
+          <svg class="account-google-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21.6 12.2c0-.7-.1-1.4-.2-2.1H12v4h5.4a4.6 4.6 0 0 1-2 2.9v2h3.3c1.9-1.8 2.9-4 2.9-6.8ZM12 22c2.7 0 5-.9 6.7-2.5l-3.3-2.5c-.9.6-2 .9-3.4.9-2.6 0-4.8-1.8-5.5-4.1H3.1v2.6A10 10 0 0 0 12 22ZM6.5 13.8a6 6 0 0 1 0-3.6V7.6H3.1a10 10 0 0 0 0 8.8l3.4-2.6ZM12 6c1.5 0 2.9.6 4 1.6l3-3A10 10 0 0 0 12 2a10 10 0 0 0-8.9 5.6l3.4 2.6C7.2 7.8 9.4 6 12 6Z"/></svg>
+          Continuar con Google
+        </button>
+        <button id="login-to-register" class="button btn-glass-secondary account-wide" type="button">Crear cuenta</button>
+        <p id="login-status" class="profile-status" role="status"></p>
+      </dialog>
+
+      <dialog id="register-modal" class="glass-modal account-modal" aria-labelledby="register-title">
+        <div class="account-dialog-header">
+          <h2 id="register-title">Crear cuenta</h2>
+          <button class="button glass-close btn-glass-secondary" type="button" data-close-dialog aria-label="Cerrar registro">×</button>
+        </div>
+        <form id="register-form" class="field-stack" method="dialog">
+          <label class="field">Nombre completo <input id="reg-name" class="glass-input text-base min-h-[48px]" autocomplete="name" maxlength="120" required></label>
+          <label class="field">Correo electrónico <input id="reg-email" type="email" class="glass-input text-base min-h-[48px]" autocomplete="username" maxlength="254" required></label>
+          <div class="field">
+            <label for="reg-password">Contraseña</label>
+            <div class="password-control">
+              <input id="reg-password" type="password" class="glass-input text-base min-h-[48px]" autocomplete="new-password" minlength="6" maxlength="128" required>
+              <button class="button btn-glass-secondary" type="button" data-password="reg-password" aria-label="Mostrar contraseña" aria-pressed="false">👁</button>
+            </div>
+          </div>
+          <label class="field">Confirmar contraseña <input id="reg-password-confirm" type="password" class="glass-input text-base min-h-[48px]" autocomplete="new-password" minlength="6" maxlength="128" required></label>
+          <p class="account-help">Tu cuenta puede guardar tu perfil y los destinatarios que elijas. Puedes gestionar estos datos desde el menú de cuenta.</p>
+          <button class="button btn-amber-glow" id="register-submit" type="submit">Crear mi cuenta</button>
+        </form>
+        <button id="google-register-btn" class="button btn-glass-secondary account-wide" type="button">Registrarme con Google</button>
+          <button id="register-to-login" class="button btn-glass-secondary account-wide" type="button">Ya tengo cuenta</button>
+        <p id="register-status" class="profile-status" role="status"></p>
+      </dialog>
+
+      <dialog id="reset-password-modal" class="glass-modal account-modal" aria-labelledby="reset-password-title">
+        <div class="account-dialog-header">
+          <h2 id="reset-password-title">Nueva contraseña</h2>
+          <button class="button glass-close btn-glass-secondary" type="button" id="close-password-reset" aria-label="Cancelar recuperación">×</button>
+        </div>
+        <form id="reset-password-form" class="field-stack" method="dialog">
+          <label class="field">Nueva contraseña <input id="reset-password" type="password" class="glass-input" autocomplete="new-password" minlength="6" maxlength="128" required></label>
+          <label class="field">Repite la contraseña <input id="reset-password-repeat" type="password" class="glass-input" autocomplete="new-password" minlength="6" maxlength="128" required></label>
+          <button id="reset-password-submit" class="button btn-amber-glow" type="submit">Guardar contraseña</button>
+        </form>
+        <p id="reset-password-status" class="profile-status" role="status"></p>
+      </dialog>
+
+      <dialog id="account-hub-modal" class="glass-modal account-modal" aria-labelledby="account-hub-title">
+        <div class="account-dialog-header">
+          <h2 id="account-hub-title">Tu cuenta</h2>
+          <button class="button glass-close btn-glass-secondary" type="button" data-close-dialog aria-label="Cerrar menú de cuenta">×</button>
+        </div>
+        <div class="account-tabs" role="tablist" aria-label="Secciones de cuenta">
+          <button id="account-tab-data" class="button btn-glass-secondary" type="button" role="tab" aria-selected="true" aria-controls="account-panel-data">Mis datos</button>
+          <button id="account-tab-recipients" class="button btn-glass-secondary" type="button" role="tab" aria-selected="false" aria-controls="account-panel-recipients" tabindex="-1">Destinatarios</button>
+          <button id="account-tab-history" class="button btn-glass-secondary" type="button" role="tab" aria-selected="false" aria-controls="account-panel-history" tabindex="-1">Mis envíos</button>
+        </div>
+        <div id="account-panel-data" role="tabpanel" aria-labelledby="account-tab-data">
+          <form id="account-data-form" class="field-stack" method="dialog">
+            <label class="field">Nombre completo <input id="account-name" class="glass-input" maxlength="120" autocomplete="name"></label>
+            <label class="field">Nacionalidad <input id="account-nationality" class="glass-input" maxlength="60"></label>
+            <label class="field">Documento <input id="account-document" class="glass-input" maxlength="50"></label>
+            <div class="field">
+              <label for="account-phone">WhatsApp</label>
+              <div class="phone-row">
+                <span class="select-wrap"><select id="account-prefix" class="glass-input" aria-label="Prefijo de WhatsApp"></select></span>
+                <input id="account-phone" class="glass-input" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="24">
+              </div>
+            </div>
+            <label class="field">Medio de pago habitual <input id="account-payment" class="glass-input" maxlength="120" list="account-payment-options"></label>
+            <datalist id="account-payment-options"></datalist>
+            <p class="account-help">Puedes editar o vaciar los campos guardados para futuros envíos.</p>
+            <button class="button btn-amber-glow" id="account-data-submit" type="submit">Guardar cambios</button>
+          </form>
+        </div>
+        <div id="account-panel-recipients" role="tabpanel" aria-labelledby="account-tab-recipients" hidden>
+          <div id="account-recipients-list" class="field-stack"></div>
+          <button id="account-recipients-more" class="button btn-glass-secondary account-wide" type="button" hidden>Ver más destinatarios</button>
+        </div>
+        <div id="account-panel-history" role="tabpanel" aria-labelledby="account-tab-history" hidden>
+          <div id="account-history-list" class="field-stack"></div>
+          <button id="account-history-more" class="button btn-glass-secondary account-wide" type="button" hidden>Ver más envíos</button>
+        </div>
+        <p id="account-hub-status" class="profile-status" role="status"></p>
+        <button id="logout-btn" class="button btn-glass-secondary account-wide" type="button">Cerrar sesión</button>
+      </dialog>
+
       <dialog id="review-dialog" class="glass-modal order-review" aria-labelledby="review-title">
         <h2 id="review-title" tabindex="-1">Confirma los datos de tu solicitud</h2>
         <p>Revisa quién envía, cuánto y a quién antes de registrar.</p>
+        <p id="account-review-notice" class="account-help" hidden>Al confirmar, tu cuenta actualizará tu perfil y guardará el envío. Si marcaste la casilla de la agenda, también guardará los datos bancarios y el documento del destinatario.</p>
         <div id="review-sections"></div>
         <div class="review-actions">
           <button id="review-cancel" type="button" class="button btn-glass-secondary">Volver</button>
@@ -292,6 +428,8 @@
                 Actualizar estado
               </button>
             </div>
+            <p id="account-sync-status" class="tracking-message" role="status"></p>
+            <button id="account-sync-retry" class="button btn-glass-secondary" type="button" hidden>Reintentar guardado en mi cuenta</button>
             <p id="tracking-message" class="tracking-message" role="status" hidden></p>
             <button id="save-tracking" class="button btn-glass-secondary" type="button" hidden>Recordar en este dispositivo</button>
           </div>
@@ -406,7 +544,18 @@
       </section>
       <noscript><p class="notice">Activa JavaScript para cotizar y consultar tus transferencias.</p></noscript>
     </main>
-    <footer class="site-version">Versión web 2026.11.29.7</footer>
+    <dialog id="integration-audit" class="glass-modal account-modal audit-modal" aria-labelledby="audit-title">
+      <div class="account-dialog-header">
+        <h2 id="audit-title" tabindex="-1">Diagnóstico de integración</h2>
+        <form method="dialog">
+          <button id="audit-close" class="button btn-glass-secondary glass-close" type="submit" aria-label="Cerrar diagnóstico">×</button>
+        </form>
+      </div>
+      <ol id="audit-results" class="audit-results" role="list"></ol>
+      <p id="audit-summary" class="profile-status" role="status"></p>
+      <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
+    </dialog>
+    <footer class="site-version">Versión web 2026.11.30.3</footer>
   </div>
 </body>
 </html>

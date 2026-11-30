@@ -2,11 +2,11 @@
 
 Consulta la [guía de pruebas, monitoreo y publicaciones](OPERACION.md) y el [historial de cambios](CHANGELOG.md).
 
-MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados Unidos, Venezuela, Colombia, Perú y Brasil. GitHub Pages sirve la web y Google Apps Script conecta el formulario con Google Sheets y Gmail. El operador coordina los pagos y ejecuta las transferencias manualmente.
+MVP móvil para cotizar, registrar y seguir transferencias entre Chile, Estados Unidos, Venezuela, Colombia, Perú y Brasil. Google Apps Script conecta la web con Google Sheets y Gmail. El operador coordina los pagos y ejecuta las transferencias manualmente.
 
 | Archivo | Uso |
 | --- | --- |
-| `index.html`, `styles.css`, `app.js` | Sitio estático de GitHub Pages, sin compilación |
+| `index.html`, `styles.css`, `app.js` | Sitio estático sin compilación |
 | `Code.gs` | API, registro y correos de Google Apps Script |
 
 El estándar visual está documentado en [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
@@ -25,7 +25,9 @@ El estándar visual está documentado en [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 3. Pulsa **Implementar** y copia la URL HTTPS que termina en **/exec**. Los siguientes cambios en `Code.gs` se publican desde **Implementar → Gestionar implementaciones → Editar → Nueva versión**, conservando la URL de esa implementación. [Guía oficial de aplicaciones web](https://developers.google.com/apps-script/guides/web)
 4. Abre la URL **/exec** en una ventana privada. Debe aparecer un JSON con `ok: false` y `code: "INVALID_REQUEST"` porque la consulta requiere un ID. Si abre una pantalla de inicio de sesión, revisa el acceso anónimo y las políticas de tu cuenta de Google Workspace.
 
-## 3. Publica la web en GitHub Pages
+## 3. Publica una vista de prueba en GitHub Pages
+
+Usa GitHub Pages para revisar la interfaz con datos ficticios. Para producción, usa un alojamiento apto para la operación, como Firebase Hosting. En GitHub Pages la pantalla permite continuar como invitado y el formulario de credenciales funciona en la vista simulada. [Límites de GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) · [Firebase Hosting](https://firebase.google.com/docs/hosting/quickstart)
 
 ### Publica desde VS Code
 
@@ -38,7 +40,7 @@ La tarea incluye los archivos de la web, `assets/` y el código y documentación
 ### Publicación desde GitHub
 
 1. [app.js](app.js) ya contiene la URL **/exec** de este proyecto en `CONFIG.GOOGLE_SCRIPT_URL`. Si creas otra implementación, actualiza ese valor.
-2. Abre el repositorio y sube `index.html`, `styles.css` y `app.js` a la raíz de `main`. Desde GitHub puedes usar **Add file → Upload files**. Puedes guardar también `Code.gs` y `README.md` como código fuente y documentación. [Repositorio Transferencias Express](https://github.com/Diego-Poblete/transferenciaswebmobile)
+2. Abre el repositorio y sube `index.html`, `styles.css`, `auth.js` y `app.js` a la raíz de `main`. Desde GitHub puedes usar **Add file → Upload files**. Puedes guardar también `Code.gs` y `README.md` como código fuente y documentación. [Repositorio Transferencias Express](https://github.com/Diego-Poblete/transferenciaswebmobile)
 3. En **Settings → Pages**, selecciona **Deploy from a branch**, elige **main** y **/ (root)**, y guarda. [Configuración de GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 4. Cuando GitHub confirme la publicación, abre el sitio desde Safari o Chrome. [Transferencias Express](https://diego-poblete.github.io/transferenciaswebmobile/)
 
@@ -48,27 +50,27 @@ El navegador envía el JSON como `text/plain;charset=utf-8`, lo que evita una pe
 
 1. Completa los tres pasos con datos ficticios y correos de prueba que controles. Para verificar la copia final, añade un segundo correo controlado en el campo del destinatario. Usa un número de WhatsApp de prueba propio si vas a abrir y enviar los mensajes.
 2. En la calculadora, cambia un país, pulsa **⇅** y comprueba que se recalculen la tasa y el monto a recibir. Si eliges la misma moneda, la tasa debe ser `1`.
-3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado y permita copiar el enlace privado. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Busca el enlace privado en el correo del remitente y el aviso operativo en el correo de **Operadores**.
+3. Registra la solicitud. Comprueba que la web muestre solo el primer nodo completado y permita copiar el enlace privado. En **Solicitudes** debe aparecer una sola fila con `1 - Solicitud OK`. Busca el enlace privado en el correo del remitente.
 4. Abre el enlace privado en una ventana privada y comprueba que veas los montos. Después escribe solo el código desde **Seguir envío**. Aparecerá **Recupera tu enlace privado**. Prueba el correo del remitente y un correo incorrecto. Ambas solicitudes muestran el mismo mensaje y solo el remitente recibe el enlace.
 5. Desde el enlace original, sube un comprobante ficticio y verifica que aparezca **Comprobante en revisión**. Abre el archivo en **Comprobantes** y cambia el estado de prueba a **2 - Pago OK**. Pulsa **Actualizar estado** en la web. Deben quedar verdes los dos primeros nodos.
-6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente, la copia al destinatario si la ingresaste y los avisos a los operadores. La columna E y los avisos de Gmail deben abrir el mismo mensaje final.
-7. Cada operador abre su enlace en un dispositivo con WhatsApp conectado al número que figura en su correo. El enlace rellena el mensaje y el operador pulsa **Enviar** en WhatsApp.
+6. Cambia el estado a **3 - Transferencia OK**. Actualiza la web y verifica el banner y los tres nodos verdes. Revisa el correo del remitente. Para verificar una copia al destinatario, activa `COPIA_DESTINATARIO` en **Configuracion** antes de completar la prueba.
+7. Abre el enlace de la columna E en el dispositivo con el WhatsApp del operador. El enlace rellena el mensaje final y el operador pulsa **Enviar** en WhatsApp.
 
-## Agrega operadores y revisa sus avisos
+## Administra los avisos de operación
 
 1. Si la API ya estaba publicada, pega el [Code.gs](Code.gs) actualizado, guarda y ejecuta **instalarTriggers**. Luego publica una **Versión nueva** de la implementación existente para conservar su URL **/exec**.
-2. En **Base de Datos Transferencias**, abre la pestaña **Operadores**. La fila 1 contiene **Correo electrónico** y **WhatsApp**. El destinatario original se incluye al crear la pestaña.
-3. Para agregar uno, escribe su correo en **A** y su WhatsApp con prefijo internacional en **B**, en la primera fila libre. Hazlo directamente en la planilla. El siguiente aviso usa la lista actual sin cambiar el código ni volver a publicar.
-4. Para revisar un aviso faltante, busca primero el ID en **Solicitudes**. Si existe, busca ese ID en **Enviados** del Gmail de la cuenta que ejecuta Apps Script y en **Spam** del destinatario. Para reintentar los avisos pendientes, selecciona una celda de esa fila y ejecuta **reintentarCorreosDeFilaActiva** desde Apps Script.
+2. Abre **Configuracion**. La fila `CORREO_OPERACIONES` apunta a Angel. Para cambiar el destinatario, edita **Valor**. Para desactivar el resumen, escribe **NO** en **Activa**. Los contactos de WhatsApp siguen en **Operadores**.
+3. Angel revisa las solicitudes y sus comprobantes desde la planilla. Si hay solicitudes pendientes, recibe un resumen entre las 09:00 y las 10:00 de Santiago. Los enlaces D y E permiten iniciar y cerrar el contacto por WhatsApp. Para probar el resumen, ejecuta **enviarResumenOperativo** en Apps Script un día en que todavía no se haya enviado. [Activadores programados](https://developers.google.com/apps-script/guides/triggers/installable#time-driven_triggers)
+4. El remitente recibe el enlace inicial y la confirmación final. La copia al destinatario se controla con `COPIA_DESTINATARIO` y empieza desactivada. El remitente puede pedir un nuevo enlace cuando lo necesite. Para reintentar una confirmación final pendiente, selecciona la fila y ejecuta **reintentarCorreosDeFilaActiva**.
 
-Cada operador recibe su propio correo al registrarse la solicitud y otro al completarse. Si un operador también va a cambiar estados, su permiso de edición se gestiona desde **Compartir** en la planilla. La nota de la columna A registra los envíos por destinatario para que un fallo de Gmail pueda reintentarse sin repetir los avisos ya registrados.
+El destinatario del resumen se configura por separado de los permisos de Sheets. Si Angel va a cambiar estados, otórgale el permiso correspondiente desde **Compartir**. La nota de la columna A registra las confirmaciones enviadas para que los reintentos respeten los envíos previos.
 
 ## Revisa y confirma un pago
 
 1. Para activar la carga de archivos en una instalación existente, actualiza **Code.gs**, ejecuta **instalarTriggers** y concede acceso a Drive. Copia el enlace que aparece en el registro de ejecución como **Carpeta de comprobantes en Drive**. Luego publica una **Versión nueva** de la implementación web existente. El instalador normaliza los estados en la columna C y coloca **Comprobante Pago** en Z. Cuando hay comprobantes previos en **Comprobantes**, completa los enlaces pendientes en **Solicitudes**.
 2. En Drive, mantén el acceso general de **Comprobantes Transferencias Express** en **Restringido**. Comparte la carpeta como **Lector** con cada operador que revise archivos. Los enlaces de **Solicitudes**, de **Comprobantes** y de los avisos llevan a los archivos de esa carpeta. El instalador actualiza el nombre de la carpeta vinculada y conserva su ID. [Compartir archivos de Drive](https://support.google.com/drive/answer/2494822)
 3. Tras pagar, el remitente puede subir un JPG, PNG o PDF de hasta **3 MB** desde el enlace original de una solicitud nueva. La web admite un archivo por solicitud. Para corregirlo o enviar un comprobante de una solicitud anterior, usa **Enviar comprobante por WhatsApp** y adjunta el archivo en el chat.
-4. El archivo subido deja el pago **en revisión** y genera un aviso para los operadores. El operador comprueba el abono, ya sea desde **Comprobantes** o WhatsApp, y selecciona **2 - Pago OK** en **Solicitudes**. Después de hacer el envío a destino, selecciona **3 - Transferencia OK**.
+4. El archivo subido deja el pago **en revisión**, aparece en la columna Z y se contabiliza en el resumen de pendientes. Angel comprueba el abono desde **Comprobantes** o WhatsApp y selecciona **2 - Pago OK** en **Solicitudes**. Después de hacer el envío a destino, selecciona **3 - Transferencia OK**.
 
 ## Seguimiento privado y recuperación
 
@@ -79,8 +81,8 @@ Si el remitente pierde el enlace, abre **Seguir envío**, escribe el código `TR
 Para actualizar esta función en una instalación existente:
 
 1. Abre **Base de Datos Transferencias → Extensiones → Apps Script**. Pega el nuevo [Code.gs](Code.gs), guarda y ejecuta **instalarTriggers** desde la cuenta que administra el despliegue. En **Activadores**, comprueba que esté `procesarRecuperacionesSeguimiento`. Procesa las peticiones cada cinco minutos. [Activadores de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable)
-2. Publica primero una **Versión nueva** de la implementación existente de Apps Script. Abre la URL `/exec?health=1` y comprueba que aparezcan `ok: true` y la versión **2026.11.29.4**. Consulta esa misma URL con solo `?id=TRF-...` y verifica que devuelva `TRACKING_ACCESS_REQUIRED`.
-3. Publica después `index.html`, `styles.css` y `app.js`. Confirma **Versión web 2026.11.29.7** en el pie y prueba una recuperación con una solicitud ficticia y un correo propio. Puedes abrir **Ejecuciones** en Apps Script y revisar el activador mientras esperas el correo.
+2. Publica primero una **Versión nueva** de la implementación existente de Apps Script. Abre la URL `/exec?health=1` y comprueba que aparezcan `ok: true` y la versión **2026.11.30.1**. Consulta esa misma URL con solo `?id=TRF-...` y verifica que devuelva `TRACKING_ACCESS_REQUIRED`.
+3. Publica después `index.html`, `styles.css`, `auth.js` y `app.js`. Confirma **Versión web 2026.11.30.3** en el pie y prueba una recuperación con una solicitud ficticia y un correo propio. Puedes abrir **Ejecuciones** en Apps Script y revisar el activador mientras esperas el correo.
 
 La recuperación admite hasta tres correos por solicitud en 24 horas, con diez minutos entre envíos, y hasta treinta para todo el proyecto por día de Santiago. Si Gmail falla, revisa `TRACKING_RECOVERY_MAIL_ERROR` en **Incidentes_WEB**. Si el correo ingresado al registrar necesita corregirse, el remitente puede contactar al equipo de operaciones.
 
@@ -91,7 +93,7 @@ La recuperación admite hasta tres correos por solicitud en 24 horas, con diez m
 3. Define la prioridad y la moneda admitida. Los números pequeños tienen preferencia y los empates se resuelven de arriba abajo. **MONEDA_ORIGEN** compara el importe de origen. **USD_EQUIV** compara su equivalente a dos decimales calculado en el servidor, sin spread. Ambos extremos se incluyen. Un mínimo vacío equivale a cero y un máximo vacío queda abierto.
 4. En **Solicitudes**, el instalador sitúa **Cuenta Pago Asignada** en Y y **Comprobante Pago** en Z. En la estructura habitual, **Operador a cargo** pasa a AA con sus datos y validaciones. Las cuentas se guardan al registrar la solicitud. Cambiar reglas afecta a las solicitudes nuevas. Las anteriores pueden coordinar su pago por WhatsApp.
 5. Para conservar la URL activa, edita **Implementar → Administrar implementaciones → Editar → Versión nueva → Implementar**. Si necesitas otra URL, usa **Implementar → Nueva implementación → Aplicación web** y configura **Ejecutar como Yo** y **Acceso Cualquier persona**. Copia el enlace `/exec` a `CONFIG.GOOGLE_SCRIPT_URL` en `app.js`. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
-6. Sube `index.html`, `styles.css` y `app.js` a la raíz de `main` para GitHub Pages. Guarda el código de Apps Script y las guías junto con el frontend en el repositorio.
+6. Sube `index.html`, `styles.css`, `auth.js` y `app.js` a la raíz de `main` para GitHub Pages. Guarda el código de Apps Script y las guías junto con el frontend en el repositorio.
 
 Prueba con datos ficticios de remitente y una regla configurada por el operador, sin realizar un pago. Abre el enlace privado para comprobar la tarjeta y copiar sus datos. Después de confirmar el pago, la tarjeta bancaria y la de comprobante se ocultan al actualizar el seguimiento.
 
@@ -177,6 +179,7 @@ Abre la [vista de prueba](https://diego-poblete.github.io/transferenciaswebmobil
 
 | Pantalla | Acceso directo |
 | --- | --- |
+| Inicio, cuenta y modo invitado | `?preview=acceso` |
 | Remitente, cotización y destinatario | [Remitente](https://diego-poblete.github.io/transferenciaswebmobile/?preview=remitente) · [Cotización](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cotizacion) · [Destinatario](https://diego-poblete.github.io/transferenciaswebmobile/?preview=destinatario) |
 | Revisión antes de registrar | [Revisión de la solicitud](https://diego-poblete.github.io/transferenciaswebmobile/?preview=revision) |
 | Cuenta bancaria y carga de comprobante | [Datos para pagar](https://diego-poblete.github.io/transferenciaswebmobile/?preview=cuenta-pago) |
@@ -185,6 +188,10 @@ Abre la [vista de prueba](https://diego-poblete.github.io/transferenciaswebmobil
 | Error de consulta | [Solicitud no encontrada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=error-seguimiento) |
 
 Para revisar un cambio local de frontend, sirve la carpeta del proyecto con un servidor estático y añade la misma consulta a la URL, por ejemplo `http://localhost:8000/?preview=cuenta-pago`. Esta prueba verifica el contenido y comportamiento de la interfaz con escenarios conocidos. La entrega de correos y la configuración real de cuentas se verifican con el flujo de Apps Script.
+
+## Activa el acceso con cuenta
+
+La portada ofrece **Iniciar sesión**, **Crear cuenta** y **Continuar como invitado**. En [README_AUTH.md](README_AUTH.md) están los cinco pasos para configurar Supabase Auth, las tablas privadas y el retorno al sitio. Un enlace privado de seguimiento abre la solicitud directamente. La vista `?preview=acceso` permite probar los modales con datos ficticios.
 
 ## Activa Google Analytics 4
 
@@ -209,7 +216,7 @@ La instrumentación envía nombres de pantalla, códigos de moneda y resultados 
 1. Reemplaza **Code.gs** en Apps Script, guarda y ejecuta **instalarTriggers**. Se crea **Configuracion** y se añaden **Nacionalidad**, **Titular del medio de pago** y **Correo del medio de pago** en AB–AD de **Solicitudes**. Publica una versión nueva de la implementación existente para conservar su URL **/exec**.
 2. En **Configuracion**, una fila `MEDIO_PAGO` usa **Origen** como código de país (por ejemplo `US`) o `TODOS`. Escribe el nombre del medio en **Valor**, deja **Destino** vacío y activa la fila con `SI`. En **Cuentas_Pago → P**, escribe el mismo nombre del medio si una cuenta aplica a ese medio específico. Una regla con P vacío funciona para transferencias bancarias y para la versión anterior del formulario.
 3. Una fila `TASA` usa códigos de moneda en **Origen** y **Destino**. Escribe un número positivo en **Valor** equivalente a cuánto recibe el destinatario por una unidad de origen, y activa con `SI`. La tasa manual tiene prioridad y aplica solo al sentido elegido. Apps Script comprueba la tasa al registrar. La cotización automática sigue disponible para los pares sin una tasa manual activa. El equivalente en USD que usa la asignación de cuenta mantiene su cálculo independiente.
-4. En **Operadores**, confirma el **WhatsApp** con prefijo internacional y el **Nombre**. En **Solicitudes → AA**, selecciona ese nombre como **Operador a cargo**. El enlace privado usa su WhatsApp al actualizar estado. Con una solicitud sin operador asignado, marca a un operador como `SI` en **Operadores → Principal** para usar su WhatsApp. Las notificaciones por correo siguen llegando al equipo y la pantalla de recuperación utiliza el número general.
+4. En **Operadores**, confirma el **WhatsApp** con prefijo internacional y el **Nombre**. En **Solicitudes → AA**, selecciona ese nombre como **Operador a cargo**. El enlace privado usa su WhatsApp al actualizar estado. Con una solicitud sin operador asignado, marca a un operador como `SI` en **Operadores → Principal** para usar su WhatsApp. El resumen usa `CORREO_OPERACIONES` y la pantalla de recuperación utiliza el número general.
 5. Para cambiar el estado, usa el desplegable de la columna **C**. Marca **2 - Pago OK** al verificar el abono y luego **3 - Transferencia OK** al completar el envío. Si Sheets bloquea la edición de C a un editor, revisa **Datos → Proteger hojas e intervalos**. [Permisos de intervalos en Sheets](https://support.google.com/docs/answer/1218656)
 
 ### Bancos de destino y medios de pago por país

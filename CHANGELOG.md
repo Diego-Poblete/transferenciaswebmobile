@@ -2,6 +2,21 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.11.30.3 · Web
+
+- Diagnóstico de solo lectura con `?audit=1` para Supabase, acceso anónimo, Apps Script y eventos del frontend.
+- La configuración de Supabase admite la URL raíz y la variante que termina en `/rest/v1`.
+
+## 2026.11.30.2 · Web
+
+- Supabase Authentication integra registro, inicio, recuperación y Google. PostgreSQL con RLS aísla perfil, agenda e historial por cuenta.
+- El historial abre el seguimiento privado de Apps Script y se sincroniza después de confirmar la solicitud en Sheets.
+
+## 2026.11.30.1 · Web y API
+
+- Portada con inicio de sesión, registro y modo invitado. Incluye verificación y recuperación de cuenta mediante Firebase Authentication cuando el proyecto y el alojamiento están configurados.
+- El remitente conserva los correos de acceso y cierre. Angel recibe un resumen diario de pendientes. La copia al destinatario se configura en Sheets.
+
 ## 2026.11.29.7 · Web y 2026.11.29.4 · API
 
 - Los datos del seguimiento se abren con el enlace privado de la solicitud. El código `TRF` permite pedir acceso por correo.

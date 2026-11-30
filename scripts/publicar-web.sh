@@ -27,7 +27,8 @@ if ! git merge-base --is-ancestor origin/main HEAD; then
 fi
 
 paths=(
-  index.html app.js styles.css 'check (1).svg' assets
+  index.html app.js auth.js styles.css 'check (1).svg' assets
+  README_AUTH.md supabase_schema.sql
   Code.gs TasasBinance.gs AGENTS.md README.md DESIGN_SYSTEM.md OPERACION.md CHANGELOG.md
   tests/operaciones.mjs .github/workflows/operaciones.yml
   .gitignore .vscode/tasks.json scripts/publicar-web.sh
