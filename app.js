@@ -1,10 +1,10 @@
 "use strict";
 
-const WEB_RELEASE = "2026.11.30.5";
+const WEB_RELEASE = "2026.12.04.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
-  OPERATOR_WHATSAPP: "56956546097",
+  OPERATOR_WHATSAPP: "584147735640",
   SPREAD_PERCENT: 0,
   TIME_ZONE: "America/Santiago",
   RATE_URL: "https://open.er-api.com/v6/latest/",
@@ -901,6 +901,152 @@ function clearFieldErrors() {
     input.removeAttribute("aria-describedby");
   }
   showWizardMessage();
+}
+
+function normalizePasteLabel(value) {
+  return String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Solo reconoce campos rotulados. No interpreta bloques ambiguos ni registra una solicitud.
+function parseBulkPaste(text, mode) {
+  const fields = {};
+  for (const line of String(text).split(/\r?\n/).slice(0, 60)) {
+    const match = /^\s*(?:[-•]\s*)?([^:：]{2,60})[:：]\s*(.+?)\s*$/.exec(line);
+    if (!match) continue;
+    const label = normalizePasteLabel(match[1]);
+    const value = match[2].replace(/^\*+|\*+$/g, "").trim();
+    if (!value) continue;
+    let key = "";
+    if (mode === "sender") {
+      if (/^(?:nombre|nombre completo|nombre y apellido|nombre y apellidos|remitente|nombre del remitente)$/.test(label)) key = "name";
+      else if (/^(?:documento|documento de identidad|rut|dni|cedula|cedula de identidad|pasaporte)$/.test(label)) key = "document";
+      else if (label === "nacionalidad") key = "nationality";
+      else if (/^(?:correo|correo electronico|email|e mail)$/.test(label)) key = "email";
+      else if (/^(?:whatsapp|telefono|telefono whatsapp|celular|movil)$/.test(label)) key = "phone";
+    } else {
+      if (/^(?:nombre|nombre completo|nombre del destinatario|destinatario|beneficiario|titular|nombre del titular|razon social)$/.test(label)) key = "name";
+      else if (/^(?:documento|documento de identidad|documento del titular|cedula|cedula o rif|rut|dni|rif|pasaporte)$/.test(label)) key = "document";
+      else if (/^(?:banco|banco destino|banco de destino|entidad|entidad de destino)$/.test(label)) key = "bank";
+      else if (/^(?:tipo de cuenta|tipo cuenta|metodo de recepcion|como recibira)$/.test(label)) key = "accountType";
+      else if (/^(?:cuenta|numero de cuenta|numero de cuenta bancaria|cuenta bancaria|telefono pago movil|llave pix|numero de telefono)$/.test(label)) key = "accountNumber";
+      else if (/^(?:correo|correo electronico|correo del destinatario|email|e mail)$/.test(label)) key = "email";
+    }
+    if (key) fields[key] = value;
+  }
+  return fields;
+}
+
+function pasteTextField(id, value) {
+  const field = $(id);
+  if (!value || value.length > field.maxLength) return false;
+  field.value = value;
+  return true;
+}
+
+function pasteSenderPhone(value) {
+  const digits = value.replace(/\D/g, "");
+  if (!digits) return false;
+  const countries = Object.entries(COUNTRIES).sort((a, b) => b[1].prefix.length - a[1].prefix.length);
+  const international = countries.find(([, country]) => {
+    const prefix = country.prefix.slice(1);
+    return digits.startsWith(prefix) && country.phoneLengths.includes(digits.length - prefix.length);
+  });
+  if (value.trim().startsWith("+") && !international) return false;
+  const countryCode = international?.[0] || phoneCountrySelect.value;
+  const local = international ? digits.slice(international[1].prefix.length - 1) : digits;
+  if (local.length > $("sender-phone").maxLength) return false;
+  phoneCountrySelect.value = countryCode;
+  $("sender-phone").value = local;
+  phonePrefixEdited = true;
+  return true;
+}
+
+function pasteRecipientBank(value) {
+  if (destinationSelect.value === "VE") {
+    const code = /^\s*(\d{4})\b/.exec(value)?.[1] ||
+      BANKS_VE.find(([, name]) => normalizePasteLabel(name) === normalizePasteLabel(value))?.[0];
+    if (!code || !BANKS_VE.some(([bankCode]) => bankCode === code)) return false;
+    $("recipient-bank-ve").value = code;
+    return true;
+  }
+  if (value.length > $("recipient-bank").maxLength) return false;
+  const bank = RECIPIENT_BANKS[destinationSelect.value]?.find((name) =>
+    normalizePasteLabel(name) === normalizePasteLabel(value));
+  $("recipient-bank-picker").value = bank || CUSTOM_BANK;
+  $("recipient-bank").value = bank || value;
+  updateRecipientBankPicker();
+  return true;
+}
+
+function pasteRecipientAccountType(value) {
+  const type = normalizePasteLabel(value);
+  const ve = destinationSelect.value === "VE";
+  const name = ve ? "account-type-ve" : "account-type";
+  const selected = ve ? (/pago movil/.test(type) ? PAYMENT_MOBILE_VE :
+    /transferencia/.test(type) ? "Transferencia bancaria" : "") :
+    /corriente/.test(type) ? "Cuenta Corriente" :
+      /vista|debito/.test(type) ? "Cuenta Vista / Débito" :
+        /ahorro/.test(type) ? "Ahorros" :
+          /pago movil|pix|billetera/.test(type) ? WALLET_TYPE : "";
+  const radio = Array.from(wizard.querySelectorAll(`input[name="${name}"]`))
+    .find((input) => input.value === selected);
+  if (!radio) return false;
+  radio.checked = true;
+  updateAccountField(true);
+  return true;
+}
+
+function applyBulkPaste(mode) {
+  const prefix = mode === "sender" ? "paste-sender" : "paste-recipient";
+  const input = $(`${prefix}-text`);
+  const status = $(`${prefix}-status`);
+  const fields = parseBulkPaste(input.value, mode);
+  const skipped = [];
+  let count = 0;
+  const copy = (key, id, label) => {
+    if (!fields[key]) return;
+    if (pasteTextField(id, fields[key])) count += 1;
+    else skipped.push(label);
+  };
+  copy("name", `${mode === "sender" ? "sender" : "recipient"}-name`, "nombre");
+  copy("document", `${mode === "sender" ? "sender" : "recipient"}-document`, "documento");
+  if (mode === "sender") {
+    copy("nationality", "sender-nationality", "nacionalidad");
+    copy("email", "sender-email", "correo");
+    if (fields.phone) {
+      if (pasteSenderPhone(fields.phone)) count += 1;
+      else skipped.push("WhatsApp");
+    }
+  } else {
+    updateAccountField(true);
+    if (fields.accountNumber && !fields.bank && destinationSelect.value === "VE" && /^\d{20}$/.test(fields.accountNumber)) {
+      fields.bank = fields.accountNumber.slice(0, 4);
+    }
+    if (fields.bank) {
+      if (pasteRecipientBank(fields.bank)) count += 1;
+      else skipped.push("banco");
+    }
+    if (fields.accountType) {
+      if (pasteRecipientAccountType(fields.accountType)) count += 1;
+      else skipped.push("tipo de cuenta");
+    }
+    copy("accountNumber", "recipient-account", "cuenta");
+    copy("email", "recipient-email", "correo");
+  }
+  status.dataset.error = count === 0 ? "true" : "false";
+  status.textContent = count ? `Completé ${count} ${count === 1 ? "campo" : "campos"}. Revisa los datos antes de continuar.` +
+    (skipped.length ? ` Completa manualmente: ${skipped.join(", ")}.` : "") :
+    "No reconocí datos. Escribe una línea por campo, por ejemplo «Nombre: Ana Pérez».";
+  if (!count) return;
+  input.value = "";
+  clearFieldErrors();
+  if (!formStarted) {
+    formStarted = true;
+    trackEvent("form_start", { form_id: "wizard" });
+  }
+  trackEvent("bulk_paste_apply", { form_id: "wizard", step: mode, field_count: count });
+  saveWizardDraft();
 }
 
 function validateFields(index) {
@@ -3191,6 +3337,16 @@ $("swap").addEventListener("click", () => {
   trackQuotePair();
   saveWizardDraft();
 });
+
+for (const mode of ["sender", "recipient"]) {
+  const prefix = mode === "sender" ? "paste-sender" : "paste-recipient";
+  bindIntegration(`${prefix}-apply`, "click", () => applyBulkPaste(mode));
+  $(prefix).addEventListener("toggle", () => {
+    if ($(prefix).open) return;
+    $(`${prefix}-text`).value = "";
+    $(`${prefix}-status`).textContent = "";
+  });
+}
 
 bindIntegration("wizard", "submit", (event) => {
   event.preventDefault();

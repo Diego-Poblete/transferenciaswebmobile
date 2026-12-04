@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.11.30.5">
-  <script defer src="auth.js?v=2026.11.30.5"></script>
-  <script defer src="app.js?v=2026.11.30.5"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.04.1">
+  <script defer src="auth.js?v=2026.12.04.1"></script>
+  <script defer src="app.js?v=2026.12.04.1"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -91,6 +91,14 @@
               </div>
             </section>
             <p id="saved-profile-status" class="profile-status" role="status"></p>
+            <details id="paste-sender" class="card glass-surface bulk-paste">
+              <summary>Pegar varios datos personales</summary>
+              <p id="paste-sender-help">Pega una línea por dato: «Nombre: Ana Pérez» en la primera, «Documento: 12345678» en la siguiente y así con los demás. Revisa los campos antes de continuar.</p>
+              <label class="field" for="paste-sender-text">Datos del remitente</label>
+              <textarea id="paste-sender-text" class="glass-input" rows="6" maxlength="3000" aria-describedby="paste-sender-help" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nombre: Ana Pérez&#10;Documento: 12345678&#10;Nacionalidad: Chilena&#10;Correo: ana@ejemplo.com&#10;WhatsApp: +56912345678"></textarea>
+              <button id="paste-sender-apply" class="button btn-glass-secondary" type="button">Completar datos personales</button>
+              <p id="paste-sender-status" class="profile-status" role="status"></p>
+            </details>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo
                 <input id="sender-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-remitente name" maxlength="120" required>
@@ -193,6 +201,14 @@
                 </select>
               </span>
             </label>
+            <details id="paste-recipient" class="card glass-surface bulk-paste">
+              <summary>Pegar varios datos del destinatario</summary>
+              <p id="paste-recipient-help">Selecciona primero el país de destino en el paso 2. Pega una línea por dato: Nombre, Documento, Banco, Tipo de cuenta, Cuenta y Correo. La cuenta y el banco deben revisarse antes de registrar.</p>
+              <label class="field" for="paste-recipient-text">Datos del destinatario</label>
+              <textarea id="paste-recipient-text" class="glass-input" rows="6" maxlength="3000" aria-describedby="paste-recipient-help" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nombre: María Pérez&#10;Documento: V-12345678&#10;Banco: 0115 Banco Exterior&#10;Tipo de cuenta: Transferencia bancaria&#10;Cuenta: 01150000000000000001"></textarea>
+              <button id="paste-recipient-apply" class="button btn-glass-secondary" type="button">Completar datos del destinatario</button>
+              <p id="paste-recipient-status" class="profile-status" role="status"></p>
+            </details>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo o razón social del titular
                 <input id="recipient-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
@@ -480,7 +496,7 @@
                 <button id="receipt-submit" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Subir comprobante</button>
               </form>
               <p id="receipt-link-hint" hidden>Para esta solicitud, envía el comprobante al operador por WhatsApp.</p>
-              <a id="receipt-whatsapp" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/56956546097"
+              <a id="receipt-whatsapp" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/584147735640"
                 target="_blank" rel="noopener noreferrer">Enviar comprobante por WhatsApp</a>
               <p id="receipt-message" class="tracking-message" role="status" hidden></p>
             </section>
@@ -522,7 +538,7 @@
             </ol>
           </section>
           <div class="action-row">
-            <a id="contact" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/56956546097" target="_blank"
+            <a id="contact" class="button button-whatsapp btn-whatsapp-glow min-h-[48px]" href="https://wa.me/584147735640" target="_blank"
               rel="noopener noreferrer" aria-label="Contactar al operador por WhatsApp" hidden>
               <svg class="contact-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M20.5 11.8a8.5 8.5 0 0 1-12.6 7.5L3.5 20.5l1.2-4.3a8.5 8.5 0 1 1 15.8-4.4Z"/>
@@ -572,7 +588,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.11.30.5</footer>
+    <footer class="site-version">Versión web 2026.12.04.1</footer>
   </div>
 </body>
 </html>

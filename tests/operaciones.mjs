@@ -62,7 +62,8 @@ const parsePilotDate = (date, timeZone) => {
   const offset = localDateParts(midday, timeZone).timeZoneName.slice(3);
   return new Date(`${day}T${time.padStart(5, "0")}:00${offset}`);
 };
-const context = vm.createContext({ assert, URL, webRelease, sha256, hmac, formatPilotDate, parsePilotDate, console: { warn() {} } });
+const context = vm.createContext({ assert, URL, webRelease, sha256, hmac, formatPilotDate, parsePilotDate,
+  console: { warn() {}, info() {} } });
 new vm.Script(backend + `
   const cacheData = new Map();
   const events = [];
@@ -133,6 +134,24 @@ new vm.Script(backend + `
   const Utilities = { getUuid: () => "aabbccdd-1234-1234-1234-123456789012", formatDate: formatPilotDate, parseDate: parsePilotDate,
     computeHmacSha256Signature: hmac, Charset: { UTF_8: "UTF-8" } };
   const ContentService = { MimeType: { JSON: "json" }, createTextOutput: (text) => ({ setMimeType: () => JSON.parse(text) }) };
+  SpreadsheetApp.DataValidationCriteria = { VALUE_IN_RANGE: "VALUE_IN_RANGE" };
+  const operatorRange = { getSheet: () => ({ getName: () => CONFIG.OPERATORS_SHEET_NAME }), getColumn: () => 3 };
+  const badOperatorRule = { getCriteriaType: () => "VALUE_IN_RANGE", getCriteriaValues: () => [operatorRange] };
+  const preservedRule = { getCriteriaType: () => "NUMBER_GREATER", getCriteriaValues: () => [0] };
+  const operatorRules = [[badOperatorRule, preservedRule, null, null, null, null, null, null],
+    [null, null, badOperatorRule, null, null, null, null, null]];
+  let assignedDropdown = null;
+  let repairedRules = null;
+  SpreadsheetApp.newDataValidation = () => ({ requireValueInRange() { return this; },
+    setAllowInvalid() { return this; }, build: () => badOperatorRule });
+  const assignmentSheet = { getMaxRows: () => 3, getRange: (_, column) => column === ORDER_RECEIPT_COLUMN + 1
+    ? { setDataValidation: (rule) => { assignedDropdown = rule; } }
+    : { getDataValidations: () => operatorRules, setDataValidations: (rules) => { repairedRules = rules; } } };
+  prepareOperatorAssignment_(assignmentSheet, { getRange: () => operatorRange });
+  assert.equal(assignedDropdown, badOperatorRule);
+  assert.equal(repairedRules[0][0], null);
+  assert.equal(repairedRules[0][1], preservedRule);
+  assert.equal(repairedRules[1][2], null);
   const quote = getQuote_;
   getQuote_ = (origin, destination, manual, demo) => demo
     ? quote(origin, destination, manual, demo)
@@ -287,7 +306,8 @@ new vm.Script(backend + `
     finalAmount: 98000, senderName: "Remitente de prueba <demo>", senderEmail: "remitente@example.test",
     recipientName: "Destinatario de prueba",
     recipientBank: "Banco de prueba", originBank: "Transferencia bancaria", finalReference: "ENV-DEMO-45",
-    recipientDocument: "DOC-PRIVADO", accountNumber: "000010001"
+    recipientDocument: "DOC-PRIVADO", accountNumber: "000010001", senderPhone: "+56900000000",
+    originCountry: "Chile", accountType: "Cuenta Corriente"
   };
   const usd = priceOrder_(order, { rate: 1, commissionPercent: percent, usdRate: 0.001 });
   assert.equal(usd, 102);
@@ -305,7 +325,9 @@ new vm.Script(backend + `
   };
   assert.equal(publicOrder_(order, note).voucherDisponible, undefined);
   assert.equal(publicOrder_(order, note, true).montoFinal, 98000);
-  assert.equal(publicOrder_({ ...order, finalAmount: "" }, note, true).status, STATUSES[1]);
+  assert.equal(publicOrder_({ ...order, finalAmount: "" }, note, true).status, STATUSES[2]);
+  assert.equal(publicOrder_({ ...order, finalAmount: "" }, note, true).voucherDisponible, undefined);
+  assert.equal(rateText_({ ...order, rate: 1078.269999999999982 }), "1 CLP = 1.078,27 VES");
   const otherId = "TRF-20261128-2030";
   const legacyId = "TRF-20261127-9001";
   const otherNote = { receiptTokenHash: sha256Hex_("b".repeat(32)) };
@@ -336,6 +358,51 @@ new vm.Script(backend + `
   assert.equal(mail[0][0], order.senderEmail);
   assert.ok(mail[0][2].includes("#comprobante=" + token) && !mail[0][3].cc);
   mail.length = 0;
+  const operatorSheet = {
+    getParent: () => ({ ...book, getUrl: () => "https://docs.google.com/spreadsheets/d/qa/edit" }),
+    getSheetId: () => 42
+  };
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([...feeRows,
+    ["CORREO_OPERACIONES", "", "", "avisos@example.test", "SI"]]));
+  const getSheetBeforeMailTest = getSheet_;
+  getSheet_ = () => operatorSheet;
+  probarCorreoOperativo();
+  getSheet_ = getSheetBeforeMailTest;
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0][0], "avisos@example.test");
+  assert.ok(mail[0][1].includes("Prueba de avisos"));
+  mail.length = 0;
+  sendOperatorRegistration_(operatorSheet, 2, order, note);
+  sendOperatorRegistration_(operatorSheet, 2, order, note);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0][0], "avisos@example.test");
+  assert.ok(mail[0][1].includes(order.id));
+  assert.ok(mail[0][2].includes("range=A2") && mail[0][2].includes("wa.me/56900000000"));
+  assert.ok(!mail[0][2].includes("#comprobante=" + token));
+  assert.ok(note.operatorRegistrationSent);
+  mail.length = 0;
+  sendEmail_("pruebas@example.test", "Solicitud recibida", "Solicitud", "Mensaje de prueba", [],
+    { label: "Ver solicitud", url: trackingUrl_(order.id), color: "#4338ca" });
+  assert.ok(mail[0][1].startsWith("[PRUEBA · NO REAL]"));
+  assert.ok(mail[0][2].includes("NO ES UNA TRANSFERENCIA REAL"));
+  assert.ok(mail[0][3].htmlBody.includes("NO ES UNA TRANSFERENCIA REAL"));
+  const pilotWhatsapp = whatsAppLinks_(order).map((link) => new URL(link).searchParams.get("text"));
+  assert.ok(pilotWhatsapp.every((message) => message.startsWith("🧪 *PRUEBA · NO ES UNA TRANSFERENCIA REAL*")));
+  assert.ok(pilotWhatsapp[0].includes("Hola Remitente, recibimos tu solicitud."));
+  assert.ok(pilotWhatsapp[1].includes("¡Hola Remitente!"));
+  mail.length = 0;
+  const failedNote = {};
+  const originalSend = GmailApp.sendEmail;
+  GmailApp.sendEmail = () => { throw new Error("Cuota de prueba"); };
+  sendOperatorRegistration_(operatorSheet, 3, { ...order, id: otherId }, failedNote);
+  assert.equal(failedNote.operatorRegistrationSent, undefined);
+  assert.ok(events.some((row) => row[5] === "MAIL_OPERATOR_ERROR"));
+  GmailApp.sendEmail = originalSend;
+  sendOperatorRegistration_(operatorSheet, 3, { ...order, id: otherId }, failedNote);
+  assert.equal(mail.length, 1);
+  assert.ok(failedNote.operatorRegistrationSent);
+  mail.length = 0;
+  sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet(feeRows));
   const recover = { action: "recoverTracking", id: order.id, email: "Remitente@Example.Test" };
   const accepted = JSON.stringify(post(recover));
   assert.equal(accepted, '{"ok":true}');
@@ -428,9 +495,19 @@ new vm.Script(backend + `
   sendPendingEmails_(digestSheet, 2, ccOrder, note);
   assert.equal(mail.at(-1)[0], order.senderEmail);
   assert.equal(mail.at(-1)[3].cc, undefined);
+  const noFinalNote = {};
+  const mailCountBeforeNoFinal = mail.length;
+  sendPendingEmails_(digestSheet, 2, { ...ccOrder, finalAmount: "" }, noFinalNote);
+  assert.equal(mail.length, mailCountBeforeNoFinal + 1);
+  assert.ok(mail.at(-1)[2].includes("El voucher quedará disponible"));
+  assert.ok(noFinalNote.clientCompleted);
   sheets.set(CONFIG.SETTINGS_SHEET_NAME, makeSheet([SETTINGS_HEADERS, ["CORREO_OPERACIONES", "", "", "operaciones@example.test", "NO"],
     ["COPIA_DESTINATARIO", "", "", "", "SI"]]));
   assert.equal(readNotificationSettings_(book).operatorEmail, "");
+  assert.equal(readNotificationSettings_(book).operatorMailEnabled, false);
+  const mailBeforeDisabled = mail.length;
+  sendOperatorRegistration_(operatorSheet, 3, { ...order, id: otherId }, {});
+  assert.equal(mail.length, mailBeforeDisabled);
   sendPendingEmails_(digestSheet, 2, ccOrder, {});
   assert.equal(mail.at(-1)[3].cc, ccOrder.recipientEmail);
 
@@ -449,13 +526,115 @@ new vm.Script(backend + `
   order.senderPhone = "+56900000000";
   order.finalAmount = "";
   delete note.completedAt;
-  onEditInstallable(closing);
-  assert.equal(JSON.stringify(settlementEvents), JSON.stringify([[COLUMN.STATUS, STATUSES[1]]]));
-  order.finalAmount = 98000;
+  delete note.paymentConfirmedAt;
   onEditInstallable(closing);
   assert.ok(note.completedAt);
-  assert.equal(settlementEvents[2][0], COLUMN.FINAL_WHATSAPP);
-  assert.ok(settlementEvents[2][1].includes("98.000,00 VES"));
-  assert.equal(settlementEvents[3][0], "mail");
+  assert.deepEqual(settlementEvents.map(([column]) => column), ["note", COLUMN.FINAL_WHATSAPP, "mail"]);
+  assert.equal(publicOrder_(order, note, true).status, STATUSES[2]);
+  assert.equal(voucherReady_(order, note), false);
+  order.finalAmount = 98000;
+  onEditInstallable(closing);
+  assert.equal(voucherReady_(order, note), true);
+  assert.equal(settlementEvents[3][0], COLUMN.FINAL_WHATSAPP);
+  assert.ok(settlementEvents[3][1].includes("98.000,00 VES"));
+  assert.equal(settlementEvents[4][0], "mail");
+  const amountEdit = { range: { ...closing.range, getColumn: () => COLUMN.FINAL_AMOUNT,
+    getLastColumn: () => COLUMN.FINAL_AMOUNT } };
+  onEditInstallable(amountEdit);
+  assert.equal(settlementEvents[5][0], COLUMN.FINAL_WHATSAPP);
+  assert.equal(settlementEvents.length, 6);
+
+  // El aviso se encola tras guardar y el activador lo entrega sin bloquear el registro.
+  const webhookId = "TRF-20261128-4567";
+  const webhookOrder = { ...order, id: webhookId, status: STATUSES[0], senderPhone: "+56912345678",
+    senderName: "Cliente de prueba", originAmount: 100000, totalDue: 102000, destinationAmount: 95.5,
+    destinationCurrency: "USD" };
+  let webhookNote = { whatsappNotification: { status: "pending", token, attempts: 0, retryAt: 0 },
+    depositAccount: { id: "CTA-REAL", alias: "Cuenta de prueba", bank: "Banco de prueba",
+      accountType: "Cuenta corriente", accountNumber: "12345", holder: "Titular de prueba",
+      document: "DOC-PRUEBA", email: "prueba@example.test", instructions: "Indicar TRF" } };
+  const webhookPayload = buildN8nNotification_(webhookOrder, webhookNote);
+  assert.equal(JSON.stringify(Object.keys(webhookPayload)), JSON.stringify(["event", "id", "cliente", "operador", "operacion"]));
+  assert.equal(webhookPayload.event, "SOLICITUD_CREADA");
+  assert.equal(webhookPayload.cliente.whatsapp, "56912345678");
+  assert.equal(webhookPayload.operador.whatsapp, "584147735640");
+  assert.equal(webhookPayload.operacion.montoEnvio, "100.000 CLP");
+  assert.equal(webhookPayload.operacion.montoRecibe, "95,50 USD");
+  assert.equal(webhookPayload.operacion.totalDepositar, "102.000 CLP");
+  assert.ok(webhookPayload.operacion.cuentaPago.includes("Número de cuenta o dato: 12345"));
+  assert.equal(webhookPayload.operacion.trackingUrl,
+    "https://transferenciaswebmobile.pages.dev/?id=" + webhookId + "#comprobante=" + token);
+  assert.equal(buildN8nNotification_(webhookOrder, { whatsappNotification: { token } }).operacion.cuentaPago, "");
+
+  const webhookCalls = [];
+  let webhookStatus = 200;
+  const UrlFetchApp = { fetch: (url, options) => {
+    webhookCalls.push({ url, options });
+    return { getResponseCode: () => webhookStatus };
+  } };
+  const webhookIncidents = [];
+  saveServerIncident_ = (_, code) => webhookIncidents.push(code);
+  props.setProperty("N8N_WEBHOOK_URL", "https://n8n.example.test/webhook/transferencias-solicitud");
+  props.setProperty("N8N_WEBHOOK_SECRET", "secreto-solo-en-propiedades");
+  const ScriptApp = { getProjectTriggers: () => [{ getHandlerFunction: () => "procesarNotificacionesWhatsapp" }] };
+  assert.equal(diagnosticarWhatsApp().listoParaEnviar, true);
+  props.setProperty("N8N_WEBHOOK_URL", "https://n8n.example.test/webhook/transferencias-solicitud/");
+  assert.equal(n8nConfiguration_().url, "https://n8n.example.test/webhook/transferencias-solicitud");
+  props.setProperty("N8N_WEBHOOK_URL", "[https://n8n.example.test/webhook/transferencias-solicitud](https://n8n.example.test/webhook/transferencias-solicitud)");
+  assert.equal(diagnosticarWhatsApp().urlPareceCopiadaComoEnlace, true);
+  assert.equal(diagnosticarWhatsApp().listoParaEnviar, false);
+  props.setProperty("N8N_WEBHOOK_URL", "https://n8n.example.test/webhook/transferencias-solicitud");
+  let webhookDate = new Date("2026-12-03T20:00:00Z");
+  const notificationSheet = {
+    getLastRow: () => 2, getParent: () => book,
+    getRange: (_, column) => ({ getValues: () => column === COLUMN.DATE ? [[webhookDate]] : [[webhookId]],
+      getNotes: () => [[JSON.stringify(webhookNote)]] })
+  };
+  getSheet_ = () => notificationSheet;
+  readOrder_ = () => webhookOrder;
+  saveNote_ = (_, __, saved) => { webhookNote = saved; };
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookCalls.length, 0);
+  assert.equal(webhookNote.whatsappNotification.status, "skipped");
+  assert.equal(webhookNote.whatsappNotification.reason, "PRE_CUTOVER");
+  assert.equal(webhookNote.whatsappNotification.token, undefined);
+  webhookDate = new Date("2026-12-04T12:00:00Z");
+  webhookNote = { ...webhookNote,
+    whatsappNotification: { status: "pending", token, attempts: 0, retryAt: 0 } };
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookCalls.length, 1);
+  assert.equal(webhookCalls[0].options.method, "post");
+  assert.equal(webhookCalls[0].options.headers["Content-Type"], "application/json");
+  assert.equal(webhookCalls[0].options.headers["x-webhook-secret"], "secreto-solo-en-propiedades");
+  assert.equal(webhookCalls[0].options.timeoutSeconds, 8);
+  assert.equal(webhookCalls[0].options.followRedirects, false);
+  assert.equal(webhookCalls[0].options.payload, JSON.stringify(webhookPayload));
+  assert.equal(webhookNote.whatsappNotification.status, "accepted");
+  assert.equal(webhookNote.whatsappNotification.token, undefined);
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookCalls.length, 1);
+
+  webhookNote = { whatsappNotification: { status: "pending", token, attempts: 0, retryAt: 0 } };
+  webhookStatus = 503;
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookNote.whatsappNotification.status, "pending");
+  assert.equal(webhookNote.whatsappNotification.attempts, 1);
+  assert.ok(webhookNote.whatsappNotification.retryAt > Date.now());
+  assert.ok(webhookIncidents.includes("N8N_WEBHOOK_HTTP_ERROR"));
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookCalls.length, 2);
+  webhookNote.whatsappNotification.retryAt = 0;
+  UrlFetchApp.fetch = (url, options) => {
+    webhookCalls.push({ url, options });
+    throw new Error("Request timed out");
+  };
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookNote.whatsappNotification.attempts, 2);
+  assert.ok(webhookIncidents.includes("N8N_WEBHOOK_TIMEOUT"));
+  props.deleteProperty("N8N_WEBHOOK_SECRET");
+  webhookNote.whatsappNotification.retryAt = 0;
+  procesarNotificacionesWhatsapp();
+  assert.equal(webhookCalls.length, 3);
+  assert.ok(webhookIncidents.includes("N8N_CONFIG_ERROR"));
 `, { filename: "Code.gs" }).runInContext(context);
-console.log("Versión, operación, seguimiento, recuperación y resumen de correo correctos.");
+console.log("Versión, operación, seguimiento, recuperación, correo y webhook n8n correctos.");

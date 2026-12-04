@@ -2,6 +2,43 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.12.04.2 · API y planilla
+
+- Se elimina de `Solicitudes!AB2:AI1000` el desplegable de operadores que se había aplicado por error. Solo `AA` conserva la lista de nombres. `instalarTriggers()` configura AA y repara únicamente las validaciones antiguas que apuntan a `Operadores!C` en AB–AI; conserva cualquier otra validación.
+
+## 2026.12.04.1 · Web y API
+
+- Ángel Gago queda como único operador de contacto con el WhatsApp `584147735640`. La configuración inicial de Apps Script, el número de respaldo de la web y los enlaces estáticos usan ese contacto; el aviso interno de n8n ya lo utilizaba.
+
+## 2026.12.03.4 · API
+
+- El operador puede elegir cualquiera de los tres estados sin que Apps Script revierta la selección por faltar un pago previo o el monto final. El seguimiento refleja el estado de la hoja y el correo de cierre sale al marcar el estado 3.
+- El monto final sigue siendo necesario para descargar el voucher. Si se completa después del cierre, el enlace manual de WhatsApp se actualiza. La tasa del mensaje manual muestra una precisión legible sin residuos binarios.
+- El enlace manual de confirmación de datos ahora habla desde el operador hacia el cliente y saluda usando el primer nombre. Las fórmulas ya creadas en la hoja conservan el texto anterior.
+
+## 2026.12.03.1 · Web y plantilla local de n8n
+
+- Los invitados y usuarios con cuenta pueden pegar bloques rotulados de remitente o destinatario para completar varios campos de una vez. El pegado se procesa en el navegador y la revisión final sigue siendo obligatoria.
+- El saludo automático al cliente usa su primer nombre; el aviso interno conserva el nombre completo. La plantilla JSON local requiere actualizar el nodo correspondiente en el flujo activo de n8n.
+
+## 2026.12.03.3 · API
+
+- El envío automático de WhatsApp comienza con solicitudes creadas desde el 3 de diciembre de 2026 a las 17:55:41 (Chile). El activador omite los avisos anteriores aunque hayan quedado pendientes; no hay reenvío retroactivo. La solicitud anterior pendiente quedó cancelada en `Solicitudes!A29`.
+
+## 2026.12.03.2 · API y plantillas locales de n8n
+
+- Los correos y enlaces manuales de WhatsApp se identifican como pruebas mientras `CONFIG.NOTIFICATIONS_TEST_MODE` esté activado. La plantilla local de n8n añade avisos equivalentes a los dos mensajes automáticos; el flujo activo de n8n requiere actualizar sus dos campos de mensaje.
+
+## 2026.12.03.1 · API
+
+- Cada solicitud confirmada se encola en Apps Script para enviar a n8n `SOLICITUD_CREADA` sin retrasar la respuesta del cliente. El activador procesa la cola cada minuto, limita cada webhook a ocho segundos y reintenta los fallos.
+- El URL y el secreto del webhook se leen de Propiedades del script. El mensaje incluye los montos, los datos de la cuenta asignada y el enlace privado de seguimiento de Cloudflare Pages. La aceptación y los errores se registran sin exponer el secreto ni los datos bancarios en los logs.
+
+## 2026.12.01.1 · API
+
+- Cada solicitud nueva envía un aviso inmediato al correo activo de `Configuracion → CORREO_OPERACIONES`, con enlace a su fila y botón de WhatsApp. El resumen diario continúa para los casos pendientes.
+- Los avisos a operaciones se pueden reintentar por fila sin repetir los ya enviados. `probarCorreoOperativo` verifica la entrega sin crear solicitudes. Los fallos de correo inicial del cliente y del operador se registran por separado.
+
 ## 2026.11.30.5 · Web y 2026.11.30.3 · API
 
 - La clave de `Acceso_Piloto` y sus sesiones vencen a las 04:00 de Santiago de Chile. El activador actualiza la clave visible en la planilla después del corte diario.

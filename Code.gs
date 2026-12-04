@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.11.30.3";
+const API_RELEASE = "2026.12.04.2";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -11,8 +11,9 @@ const CONFIG = Object.freeze({
   RECEIPTS_FOLDER_PROPERTY: "TRANSFERENCIAS_RECEIPTS_FOLDER_ID",
   RECEIPT_MAX_BYTES: 3 * 1024 * 1024,
   SPREADSHEET_PROPERTY: "TRANSFERENCIAS_SPREADSHEET_ID",
-  PUBLIC_URL: "https://diego-poblete.github.io/transferenciaswebmobile/",
-  DEFAULT_OPERATOR: Object.freeze({ email: "dapm18@gmail.com", phone: "+56956546097" }),
+  PUBLIC_URL: "https://transferenciaswebmobile.pages.dev/",
+  NOTIFICATIONS_TEST_MODE: true,
+  DEFAULT_OPERATOR: Object.freeze({ email: "angel.gago.ag@gmail.com", phone: "+584147735640" }),
   TIME_ZONE: "America/Santiago",
   SPREAD_PERCENT: 0,
   RATE_URL: "https://open.er-api.com/v6/latest/",
@@ -66,6 +67,15 @@ const ORDER_FINANCE_HEADERS = [
 const SETTINGS_HEADERS = ["Tipo", "Origen", "Destino", "Valor", "Activa"];
 const OPERATIONS_DIGEST_EMAIL = "angel.gago.ag@gmail.com";
 const OPERATIONS_DIGEST_DAY = "TRANSFERENCIAS_OPERATIONS_DIGEST_DAY";
+const N8N_NOTIFICATION = Object.freeze({
+  OPERATOR_WHATSAPP: "584147735640",
+  // Inicio del envío automático: las solicitudes anteriores no se notifican retroactivamente.
+  CUTOVER_AT_UTC: "2026-12-03T20:55:41.000Z",
+  MAX_BATCH: 2,
+  TIMEOUT_SECONDS: 8,
+  RETRY_BASE_MS: 60000,
+  RETRY_MAX_MS: 3600000
+});
 const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
@@ -100,7 +110,8 @@ const RECEIPT_FORMATS = Object.freeze([
   { signature: "255,216,255,", mime: "image/jpeg", extension: "jpg", names: /\.jpe?g$/i },
   { signature: "37,80,68,70,45,", mime: "application/pdf", extension: "pdf", names: /\.pdf$/i }
 ]);
-const COLUMN = Object.freeze({ ID: 1, DATE: 2, STATUS: 3, CONFIRM_WHATSAPP: 4, FINAL_WHATSAPP: 5 });
+const COLUMN = Object.freeze({ ID: 1, DATE: 2, STATUS: 3, CONFIRM_WHATSAPP: 4,
+  FINAL_WHATSAPP: 5, FINAL_AMOUNT: ORDER_FINANCE_COLUMN + 3 });
 const COUNTRIES = Object.freeze({
   CL: { name: "Chile", currency: "CLP" },
   US: { name: "Estados Unidos", currency: "USD" },
@@ -146,7 +157,8 @@ function instalarTriggers() {
     preparePaymentAccountsSheet_(spreadsheet);
     prepareOperationalSettings_(spreadsheet);
     migrateStatuses_(sheet);
-    prepareOperatorsSheet_(spreadsheet);
+    const operatorsSheet = prepareOperatorsSheet_(spreadsheet);
+    prepareOperatorAssignment_(sheet, operatorsSheet);
     const receiptsSheet = prepareReceiptsSheet_(spreadsheet);
     prepareTestEnvironment_(prepareOperationsSheet_(spreadsheet, QA_SHEET_NAME, QA_HEADERS));
     const testSettings = prepareOperationsSheet_(spreadsheet, QA_SETTINGS_SHEET_NAME, SETTINGS_HEADERS);
@@ -173,6 +185,10 @@ function instalarTriggers() {
     if (!triggers.some((trigger) => trigger.getHandlerFunction() === "enviarResumenOperativo" &&
         trigger.getEventType() === ScriptApp.EventType.CLOCK)) {
       ScriptApp.newTrigger("enviarResumenOperativo").timeBased().everyDays(1).atHour(9).inTimezone(CONFIG.TIME_ZONE).create();
+    }
+    if (!triggers.some((trigger) => trigger.getHandlerFunction() === "procesarNotificacionesWhatsapp" &&
+        trigger.getEventType() === ScriptApp.EventType.CLOCK)) {
+      ScriptApp.newTrigger("procesarNotificacionesWhatsapp").timeBased().everyMinutes(1).create();
     }
   });
 }
@@ -247,7 +263,8 @@ function doPost(event) {
       order.id = payload.id;
       order.date = new Date();
       order.status = STATUSES[0];
-      const note = { requestKey: payload.requestKey };
+      const note = { requestKey: payload.requestKey,
+        whatsappNotification: { status: "pending", token: payload.receiptToken, attempts: 0, retryAt: 0 } };
       note.receiptTokenHash = sha256Hex_(payload.receiptToken);
       if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
       try {
@@ -258,6 +275,7 @@ function doPost(event) {
       }
       writeOrder_(sheet, index, order, note);
       sendInitialTracking_(sheet, index, order, note, payload.receiptToken);
+      sendOperatorRegistration_(sheet, index, order, note);
       return publicOrder_(order, note, true, orderContact_(sheet, index));
     }));
   } catch (error) {
@@ -306,7 +324,10 @@ function doGet(event) {
 
 function onEditInstallable(event) {
   const range = event?.range;
-  if (!range || range.getColumn() > COLUMN.STATUS || range.getLastColumn() < COLUMN.STATUS || range.getLastRow() < 2) return;
+  if (!range || range.getLastRow() < 2) return;
+  const statusEdited = range.getColumn() <= COLUMN.STATUS && range.getLastColumn() >= COLUMN.STATUS;
+  const finalAmountEdited = range.getColumn() <= COLUMN.FINAL_AMOUNT && range.getLastColumn() >= COLUMN.FINAL_AMOUNT;
+  if (!statusEdited && !finalAmountEdited) return;
   const sheet = range.getSheet();
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty(CONFIG.SPREADSHEET_PROPERTY);
   if (sheet.getName() !== CONFIG.SHEET_NAME || sheet.getParent().getId() !== spreadsheetId) return;
@@ -317,6 +338,12 @@ function onEditInstallable(event) {
     for (let index = first; index <= last; index += 1) {
       const order = readOrder_(sheet, index);
       if (!ID_PATTERN.test(order.id)) continue;
+      if (!statusEdited) {
+        if (order.status === STATUSES[2]) {
+          sheet.getRange(index, COLUMN.FINAL_WHATSAPP).setFormula(hyperlink_(whatsAppLinks_(order)[1], "Transferencia Lista"));
+        }
+        continue;
+      }
       const note = readNote_(sheet, index);
       if (order.status !== STATUSES[2] && note.completedAt) {
         delete note.completedAt;
@@ -329,17 +356,7 @@ function onEditInstallable(event) {
         delete note.paymentConfirmedAt;
         saveNote_(sheet, index, note);
       } else if (order.status === STATUSES[2]) {
-        if (note.receiptTokenHash && !note.paymentConfirmedAt) {
-          sheet.getRange(index, COLUMN.STATUS).setValue(STATUSES[0]);
-          sheet.getParent().toast("Marca Pago confirmado antes de marcar Transferencia enviada.", "Transferencias Express");
-          continue;
-        }
-        if (note.requireFinalAmount && !validFinalAmount_(order)) {
-          sheet.getRange(index, COLUMN.STATUS).setValue(STATUSES[1]);
-          sheet.getParent().toast("Ingresa el monto final transferido en la moneda de destino antes de cerrar la solicitud.", "Transferencias Express");
-          continue;
-        }
-        if (validFinalAmount_(order) && !note.completedAt) {
+        if (!note.completedAt) {
           note.completedAt = new Date().toISOString();
           saveNote_(sheet, index, note);
         }
@@ -361,8 +378,21 @@ function reintentarCorreosDeFilaActiva() {
   withLock_(() => {
     const order = readOrder_(sheet, index);
     if (!ID_PATTERN.test(order.id)) throw new Error("La fila seleccionada no tiene un ID de solicitud.");
-    sendPendingEmails_(sheet, index, order, readNote_(sheet, index));
+    const note = readNote_(sheet, index);
+    sendOperatorRegistration_(sheet, index, order, note);
+    sendPendingEmails_(sheet, index, order, note);
   });
+}
+
+// Prueba el correo configurado sin crear una solicitud ni exponer datos de clientes.
+function probarCorreoOperativo() {
+  const sheet = getSheet_();
+  const { operatorEmail } = readNotificationSettings_(sheet.getParent());
+  if (!operatorEmail) throw new Error("Activa CORREO_OPERACIONES y configura un correo válido en Configuracion.");
+  sendEmail_(operatorEmail, "Prueba de avisos · Transferencias Express", "Prueba de correo operativo",
+    "Si recibes este mensaje, Apps Script puede enviar avisos al correo configurado para operaciones.", [],
+    { label: "Abrir Solicitudes", url: sheet.getParent().getUrl() + "#gid=" + sheet.getSheetId(), color: "#4338ca" });
+  console.info("Prueba de correo operativo enviada.");
 }
 
 function withLock_(operation) {
@@ -804,6 +834,30 @@ function prepareOperatorsSheet_(spreadsheet) {
   return sheet;
 }
 
+function prepareOperatorAssignment_(orders, operators) {
+  const rows = orders.getMaxRows() - 1;
+  if (rows < 1) return;
+  const operatorColumn = ORDER_RECEIPT_COLUMN + 1;
+  const dropdown = SpreadsheetApp.newDataValidation()
+    .requireValueInRange(operators.getRange("C2:C"), true).setAllowInvalid(false).build();
+  orders.getRange(2, operatorColumn, rows, 1).setDataValidation(dropdown);
+
+  // Repara hojas antiguas: el desplegable del operador solo corresponde a AA.
+  const unrelated = orders.getRange(2, operatorColumn + 1, rows,
+    ORDER_DETAIL_HEADERS.length + ORDER_FINANCE_HEADERS.length);
+  const rules = unrelated.getDataValidations();
+  let changed = false;
+  rules.forEach((row) => row.forEach((rule, column) => {
+    if (!rule || rule.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) return;
+    const source = rule.getCriteriaValues()[0];
+    if (!source || typeof source.getSheet !== "function" ||
+        source.getSheet().getName() !== CONFIG.OPERATORS_SHEET_NAME || source.getColumn() !== 3) return;
+    row[column] = null;
+    changed = true;
+  }));
+  if (changed) unrelated.setDataValidations(rules);
+}
+
 function readOperators_(spreadsheet) {
   const sheet = prepareOperatorsSheet_(spreadsheet);
   const count = sheet.getLastRow() - 1;
@@ -881,8 +935,10 @@ function readNotificationSettings_(book) {
   const ccRow = rows.find(([type]) => type === "COPIA_DESTINATARIO");
   const isActive = (row) => row?.[4] === true || String(row?.[4] || "").trim().toUpperCase() === "SI";
   const candidate = operatorRow ? String(operatorRow[3]).trim().toLowerCase() : OPERATIONS_DIGEST_EMAIL;
+  const operatorMailEnabled = !operatorRow || isActive(operatorRow);
   return {
-    operatorEmail: (!operatorRow || isActive(operatorRow)) && EMAIL_PATTERN.test(candidate) ? candidate : "",
+    operatorEmail: operatorMailEnabled && EMAIL_PATTERN.test(candidate) ? candidate : "",
+    operatorMailEnabled,
     copyRecipient: isActive(ccRow)
   };
 }
@@ -1313,8 +1369,188 @@ function replay_(sheet, payload) {
   if (note.receiptTokenHash === sha256Hex_(payload.receiptToken)) {
     sendInitialTracking_(sheet, index, order, note, payload.receiptToken);
   }
+  sendOperatorRegistration_(sheet, index, order, note);
   sendPendingEmails_(sheet, index, order, note);
   return publicOrder_(order, note, true, orderContact_(sheet, index));
+}
+
+function n8nAccountText_(account) {
+  if (!account) return "";
+  return [
+    ["Cuenta asignada", account.alias],
+    ["ID de regla", account.id],
+    ["Banco o plataforma", account.bank],
+    ["Tipo de cuenta", account.accountType],
+    ["Número de cuenta o dato", account.accountNumber],
+    ["Titular", account.holder],
+    ["Documento del titular", account.document],
+    ["Correo para comprobante", account.email],
+    ["Instrucciones", account.instructions]
+  ].filter(([, value]) => String(value ?? "").trim())
+    .map(([label, value]) => `${label}: ${String(value).trim()}`).join("\n");
+}
+
+function buildN8nNotification_(order, note) {
+  const token = note.whatsappNotification?.token;
+  const whatsapp = String(order.senderPhone || "").replace(/\D/g, "");
+  if (!ID_PATTERN.test(order.id) || !KEY_PATTERN.test(token || "") || !/^[1-9]\d{6,14}$/.test(whatsapp)) {
+    throw new Error("La solicitud no tiene datos válidos para el aviso de WhatsApp.");
+  }
+  return {
+    event: "SOLICITUD_CREADA",
+    id: order.id,
+    cliente: { nombre: order.senderName, whatsapp },
+    operador: { whatsapp: N8N_NOTIFICATION.OPERATOR_WHATSAPP },
+    operacion: {
+      montoEnvio: money_(order.originAmount, order.originCurrency),
+      montoRecibe: money_(order.destinationAmount, order.destinationCurrency),
+      totalDepositar: money_(order.totalDue, order.originCurrency),
+      cuentaPago: n8nAccountText_(note.depositAccount),
+      trackingUrl: trackingUrl_(order.id, token)
+    }
+  };
+}
+
+function n8nConfiguration_() {
+  const properties = PropertiesService.getScriptProperties();
+  const url = String(properties.getProperty("N8N_WEBHOOK_URL") || "").trim().replace(/\/+$/, "");
+  const secret = String(properties.getProperty("N8N_WEBHOOK_SECRET") || "").trim();
+  if (!/^https:\/\/[a-z0-9.-]+(?::443)?\/webhook\/[a-z0-9/_-]+$/i.test(url) || !secret) return null;
+  return { url, secret };
+}
+
+// Ejecuta esta función desde el editor de Apps Script. No registra ni devuelve el secreto.
+function diagnosticarWhatsApp() {
+  const properties = PropertiesService.getScriptProperties();
+  const rawUrl = String(properties.getProperty("N8N_WEBHOOK_URL") || "");
+  const url = rawUrl.trim().replace(/\/+$/, "");
+  const secretConfigured = Boolean(String(properties.getProperty("N8N_WEBHOOK_SECRET") || "").trim());
+  const result = {
+    version: API_RELEASE,
+    urlConfigurada: Boolean(url),
+    urlValida: /^https:\/\/[a-z0-9.-]+(?::443)?\/webhook\/[a-z0-9/_-]+$/i.test(url),
+    urlCoincideConLaActual: url === "https://n8n.18-191-15-189.sslip.io/webhook/transferencias-solicitud",
+    urlPareceCopiadaComoEnlace: /[\[\]()]/.test(rawUrl),
+    secretoConfigurado: secretConfigured,
+    activadorInstalado: ScriptApp.getProjectTriggers().some((trigger) =>
+      trigger.getHandlerFunction() === "procesarNotificacionesWhatsapp"),
+    listoParaEnviar: Boolean(n8nConfiguration_())
+  };
+  console.info(JSON.stringify(result));
+  return result;
+}
+
+function sendN8nNotification_(book, order, note, configuration) {
+  const body = buildN8nNotification_(order, note);
+  const start = Date.now();
+  try {
+    const response = UrlFetchApp.fetch(configuration.url, {
+      method: "post",
+      contentType: "application/json",
+      headers: { "Content-Type": "application/json", "x-webhook-secret": configuration.secret },
+      payload: JSON.stringify(body),
+      muteHttpExceptions: true,
+      followRedirects: false,
+      timeoutSeconds: N8N_NOTIFICATION.TIMEOUT_SECONDS
+    });
+    const status = response.getResponseCode();
+    const duration = Date.now() - start;
+    if (status >= 200 && status < 300) {
+      if (duration > N8N_NOTIFICATION.TIMEOUT_SECONDS * 1000) {
+        console.warn(`N8N_WEBHOOK_SLOW · solicitud ${order.id} · ${duration} ms`);
+        saveServerIncident_(book, "N8N_WEBHOOK_SLOW", "revision");
+      }
+      console.info(`N8N_WEBHOOK_ACCEPTED · solicitud ${order.id} · HTTP ${status}`);
+      return true;
+    }
+    console.warn(`N8N_WEBHOOK_HTTP_ERROR · solicitud ${order.id} · HTTP ${status}`);
+    saveServerIncident_(book, "N8N_WEBHOOK_HTTP_ERROR", "revision");
+  } catch (error) {
+    const code = /timed?\s*out|timeout/i.test(String(error)) ? "N8N_WEBHOOK_TIMEOUT" : "N8N_WEBHOOK_ERROR";
+    console.warn(`${code} · solicitud ${order.id}`);
+    saveServerIncident_(book, code, "revision");
+  }
+  return false;
+}
+
+// La solicitud ya está guardada cuando este activador envía el webhook. Ningún fallo retrasa al cliente.
+function procesarNotificacionesWhatsapp() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const sheet = getSheet_();
+    const last = sheet.getLastRow();
+    if (last < 2) return;
+    const ids = sheet.getRange(2, COLUMN.ID, last - 1, 1);
+    const values = ids.getValues();
+    const notes = ids.getNotes();
+    const dates = sheet.getRange(2, COLUMN.DATE, last - 1, 1).getValues();
+    const cutoverAt = Date.parse(N8N_NOTIFICATION.CUTOVER_AT_UTC);
+    const pending = [];
+    for (let i = 0; i < values.length && pending.length < N8N_NOTIFICATION.MAX_BATCH; i++) {
+      const id = String(values[i][0]);
+      if (!ID_PATTERN.test(id)) continue;
+      let note;
+      try {
+        note = JSON.parse(notes[i][0] || "{}");
+      } catch {
+        continue;
+      }
+      const notification = note.whatsappNotification;
+      if (notification?.status !== "pending") continue;
+      const createdAt = new Date(dates[i][0]).getTime();
+      if (!(createdAt >= cutoverAt)) {
+        notification.status = "skipped";
+        notification.reason = "PRE_CUTOVER";
+        notification.skippedAt = new Date().toISOString();
+        delete notification.token;
+        delete notification.retryAt;
+        saveNote_(sheet, i + 2, note);
+        continue;
+      }
+      if (Number(notification.retryAt || 0) > Date.now()) continue;
+      pending.push({ index: i + 2, id, note });
+    }
+    if (!pending.length) return;
+    const configuration = n8nConfiguration_();
+    if (!configuration) {
+      const cache = CacheService.getScriptCache();
+      if (!cache.get("n8n-config-warning")) {
+        console.warn("N8N_CONFIG_ERROR · Configura N8N_WEBHOOK_URL y N8N_WEBHOOK_SECRET en Propiedades del script.");
+        saveServerIncident_(sheet.getParent(), "N8N_CONFIG_ERROR", "revision");
+        cache.put("n8n-config-warning", "1", 3600);
+      }
+      return;
+    }
+    pending.forEach(({ index, id, note }) => {
+      const notification = note.whatsappNotification;
+      try {
+        const order = readOrder_(sheet, index);
+        if (order.id !== id) throw new Error("La fila cambió durante el envío.");
+        const accepted = sendN8nNotification_(sheet.getParent(), order, note, configuration);
+        notification.attempts = Number(notification.attempts || 0) + 1;
+        if (accepted) {
+          notification.status = "accepted";
+          notification.acceptedAt = new Date().toISOString();
+          delete notification.token;
+          delete notification.retryAt;
+        } else {
+          notification.retryAt = Date.now() + Math.min(N8N_NOTIFICATION.RETRY_MAX_MS,
+            N8N_NOTIFICATION.RETRY_BASE_MS * 2 ** Math.min(notification.attempts - 1, 6));
+        }
+        saveNote_(sheet, index, note);
+      } catch {
+        console.warn(`N8N_NOTIFICATION_ERROR · solicitud ${id}`);
+        saveServerIncident_(sheet.getParent(), "N8N_NOTIFICATION_ERROR", "revision");
+      }
+    });
+  } finally {
+    try {
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
+  }
 }
 
 function readNote_(sheet, index) {
@@ -1392,11 +1628,9 @@ function sheetText_(value) {
 function publicOrder_(order, note, authorized, operatorWhatsapp = "") {
   if (!authorized) return trackingAccessRequired_();
   if (!STATUSES.includes(order.status)) return failure_("INVALID_STATUS", "El estado de la solicitud es inválido.");
-  const awaitingPayment = order.status === STATUSES[2] && note.receiptTokenHash && !note.paymentConfirmedAt;
-  const awaitingFinal = order.status === STATUSES[2] && note.requireFinalAmount && (!validFinalAmount_(order) || !note.completedAt);
   return {
     ok: true,
-    status: awaitingPayment ? STATUSES[0] : awaitingFinal ? STATUSES[1] : order.status,
+    status: order.status,
     id: order.id,
     fecha: order.date instanceof Date ? order.date.toISOString() : String(order.date),
     montoOrigen: order.originAmount,
@@ -1424,9 +1658,7 @@ function validFinalAmount_(order) {
 }
 
 function voucherReady_(order, note) {
-  return order.status === STATUSES[2] && validFinalAmount_(order) &&
-    (!note.receiptTokenHash || Boolean(note.paymentConfirmedAt)) &&
-    (!note.requireFinalAmount || Boolean(note.completedAt));
+  return order.status === STATUSES[2] && validFinalAmount_(order) && Boolean(note.completedAt);
 }
 
 function downloadVoucher_(payload) {
@@ -1637,8 +1869,13 @@ function trackingUrl_(id, token = "") {
 
 function whatsAppLinks_(order) {
   const phone = String(order.senderPhone).replace(/\D/g, "");
+  const firstName = String(order.senderName).trim().split(/\s+/)[0] || "cliente";
+  const testNotice = CONFIG.NOTIFICATIONS_TEST_MODE
+    ? ["🧪 *PRUEBA · NO ES UNA TRANSFERENCIA REAL*", "No hagas depósitos ni pagos por este mensaje.", ""]
+    : [];
   const first = [
-    "Hola, acabo de registrar esta solicitud. Quedo atento a que me confirmes si está todo correcto.",
+    ...testNotice,
+    `Hola ${firstName}, recibimos tu solicitud. Revisa estos datos y confírmanos si están correctos:`,
     "",
     `*Solicitud:* ${order.id}`,
     `*Envías:* ${money_(order.originAmount, order.originCurrency)} (${order.originCountry})`,
@@ -1658,9 +1895,12 @@ function whatsAppLinks_(order) {
   ].join("\n");
   const finalAmount = validFinalAmount_(order) ? ` por *${money_(order.finalAmount, order.destinationCurrency)}*` : "";
   const last = [
-    `¡Hola ${order.senderName}! ✅ Tu transferencia *${order.id}*${finalAmount} ya fue enviada con éxito a la cuenta de *${order.recipientName}* (${order.recipientBank}).`,
+    ...testNotice,
+    `¡Hola ${firstName}! ✅ Tu transferencia *${order.id}*${finalAmount} ya fue enviada con éxito a la cuenta de *${order.recipientName}* (${order.recipientBank}).`,
     "",
-    `Abre el enlace privado de tu solicitud para ver el estado y descargar el voucher. Si lo perdiste, solicita otro aquí: ${trackingUrl_(order.id)}`,
+    validFinalAmount_(order)
+      ? `Abre el enlace privado de tu solicitud para ver el estado y descargar el voucher. Si lo perdiste, solicita otro aquí: ${trackingUrl_(order.id)}`
+      : `Abre el enlace privado de tu solicitud para ver el estado. El voucher estará disponible cuando se registre el monto final: ${trackingUrl_(order.id)}`,
     "",
     "¡Gracias por operar con Transferencias Express!"
   ].join("\n");
@@ -1709,7 +1949,7 @@ function enviarResumenOperativo() {
 }
 
 function sendPendingEmails_(sheet, index, order, note) {
-  if (order.status === STATUSES[2] && (!note.requireFinalAmount || voucherReady_(order, note))) {
+  if (order.status === STATUSES[2]) {
     sendOnce_(sheet, index, note, "clientCompleted", () => {
       const { copyRecipient } = readNotificationSettings_(sheet.getParent());
       emailClientCompleted_(order, copyRecipient);
@@ -1717,21 +1957,62 @@ function sendPendingEmails_(sheet, index, order, note) {
   }
 }
 
-function sendOnce_(sheet, index, note, key, send) {
+function sendOnce_(sheet, index, note, key, send, errorCode = "MAIL_ERROR", screen = "seguimiento") {
   if (note[key]) return;
   try {
     send();
+  } catch {
+    console.warn(`${errorCode} · GmailApp no pudo enviar el correo.`);
+    saveServerIncident_(sheet.getParent(), errorCode, screen);
+    return;
+  }
+  try {
     note[key] = new Date().toISOString();
     saveNote_(sheet, index, note);
     SpreadsheetApp.flush();
   } catch {
-    // Mantiene intacta la solicitud si Gmail falla. La alerta se puede reintentar por fila.
-    saveServerIncident_(sheet.getParent(), "MAIL_ERROR", "seguimiento");
+    // El correo puede haberse entregado; revisar antes de reintentar para evitar duplicados.
+    saveServerIncident_(sheet.getParent(), "MAIL_STATE_ERROR", screen);
   }
 }
 
 function sendInitialTracking_(sheet, index, order, note, token) {
-  sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token));
+  sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token),
+    "MAIL_CLIENT_INITIAL_ERROR", "revision");
+}
+
+function sendOperatorRegistration_(sheet, index, order, note) {
+  if (note.operatorRegistrationSent) return;
+  let operatorEmail;
+  let operatorMailEnabled;
+  try {
+    ({ operatorEmail, operatorMailEnabled } = readNotificationSettings_(sheet.getParent()));
+  } catch {
+    saveServerIncident_(sheet.getParent(), "OPERATOR_SETTINGS_ERROR", "revision");
+    return;
+  }
+  if (!operatorMailEnabled) return;
+  if (!operatorEmail) {
+    saveServerIncident_(sheet.getParent(), "OPERATOR_SETTINGS_ERROR", "revision");
+    return;
+  }
+  sendOnce_(sheet, index, note, "operatorRegistrationSent", () => {
+    const [confirmLink] = whatsAppLinks_(order);
+    const subject = `Nueva solicitud ${order.id} - ${money_(order.originAmount, order.originCurrency)} a ${order.destinationCountry}`;
+    const rows = [
+      ["Solicitud", order.id],
+      ["Remitente", order.senderName],
+      ["Envía", money_(order.originAmount, order.originCurrency)],
+      ["Total a depositar", money_(order.totalDue, order.originCurrency)],
+      ["Recibe", money_(order.destinationAmount, order.destinationCurrency)],
+      ["Cuenta mostrada al cliente", note.depositAccount?.alias || "Coordinar por WhatsApp"],
+      ["Fila en Solicitudes", `${sheet.getParent().getUrl()}#gid=${sheet.getSheetId()}&range=A${index}`]
+    ];
+    sendEmail_(operatorEmail, subject, "Nueva solicitud recibida",
+      "Revisa la solicitud y confirma los datos con el cliente antes de coordinar el pago.",
+      [["Resumen operativo", rows]],
+      { label: "Confirmar datos por WhatsApp", url: confirmLink, color: "#16a34a" });
+  }, "MAIL_OPERATOR_ERROR", "revision");
 }
 
 function emailTrackingAccess_(id, email, token, recovered = false) {
@@ -1745,7 +2026,10 @@ function emailTrackingAccess_(id, email, token, recovered = false) {
 
 function emailClientCompleted_(order, copyRecipient) {
   const subject = `¡Tu transferencia ${order.id} ya está lista! ✅`;
-  const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino. El remitente puede descargar el voucher con su enlace privado.`;
+  const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino. ` +
+    (validFinalAmount_(order)
+      ? "El remitente puede descargar el voucher con su enlace privado."
+      : "El voucher quedará disponible en el enlace privado cuando se registre el monto final transferido.");
   const sections = [["Datos del envío", [
     ["Solicitud", order.id],
     validFinalAmount_(order) ? ["Monto transferido", money_(order.finalAmount, order.destinationCurrency)] :
@@ -1758,6 +2042,10 @@ function emailClientCompleted_(order, copyRecipient) {
 }
 
 function sendEmail_(to, subject, title, intro, sections, button, cc = "") {
+  const testNotice = CONFIG.NOTIFICATIONS_TEST_MODE
+    ? "🧪 PRUEBA · NO ES UNA TRANSFERENCIA REAL. No hagas depósitos, pagos ni envíos de dinero basándote en este correo."
+    : "";
+  const emailSubject = testNotice ? `[PRUEBA · NO REAL] ${subject}` : subject;
   const htmlSections = sections.map(([heading, rows]) => `
     <h2 style="margin:20px 0 6px;font-size:16px;color:#0f172a">${escapeHtml_(heading)}</h2>
     <table role="presentation" style="border-collapse:collapse;width:100%;font-size:14px;text-align:left">
@@ -1769,6 +2057,7 @@ function sendEmail_(to, subject, title, intro, sections, button, cc = "") {
   const htmlBody = `<div style="background:#f8fafc;padding:20px;font-family:Arial,sans-serif;color:#1e293b">
     <div style="max-width:580px;margin:auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:22px">
       <p style="margin:0;color:#4338ca;font-size:14px;font-weight:bold">Transferencias Express</p>
+      ${testNotice ? `<p style="padding:14px;border:2px solid #b45309;border-radius:9px;background:#fff7ed;color:#7c2d12;font-size:15px;font-weight:bold;line-height:1.5">${escapeHtml_(testNotice)}</p>` : ""}
       <h1 style="margin:10px 0;font-size:24px;color:#0f172a">${escapeHtml_(title)}</h1>
       <p style="line-height:1.5">${escapeHtml_(intro)}</p>
       ${htmlSections}
@@ -1778,10 +2067,10 @@ function sendEmail_(to, subject, title, intro, sections, button, cc = "") {
   </div>`;
   const textSections = sections.map(([heading, rows]) =>
     [heading, ...rows.map(([label, value]) => `${label}: ${value || "—"}`)].join("\n"));
-  const body = [title, intro, ...textSections, `${button.label}\n${button.url}`].join("\n\n");
+  const body = [testNotice, title, intro, ...textSections, `${button.label}\n${button.url}`].filter(Boolean).join("\n\n");
   const options = { htmlBody, name: "Transferencias Express" };
   if (cc) options.cc = cc;
-  GmailApp.sendEmail(to, subject, body, options);
+  GmailApp.sendEmail(to, emailSubject, body, options);
 }
 
 function money_(amount, currency) {
@@ -1789,7 +2078,9 @@ function money_(amount, currency) {
 }
 
 function rateText_(order) {
-  const formatted = formatNumber_(order.rate, 15).replace(/0+$/, "").replace(/,$/, "");
+  const rate = Number(Number(order.rate).toPrecision(12));
+  const decimals = Math.max(0, Math.min(15, 11 - Math.floor(Math.log10(Math.abs(rate)))));
+  const formatted = formatNumber_(rate, decimals).replace(/0+$/, "").replace(/,$/, "");
   return `1 ${order.originCurrency} = ${formatted} ${order.destinationCurrency}`;
 }
 

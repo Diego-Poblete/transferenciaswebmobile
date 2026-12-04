@@ -107,8 +107,8 @@ body::before {
   pointer-events: none;
 }
 p, h1, h2, h3, ol { margin: 0; }
-button, input, select { font: inherit; }
-input, select { min-height: var(--control-size); font-size: 16px !important; }
+button, input, select, textarea { font: inherit; }
+input, select, textarea { min-height: var(--control-size); font-size: 16px !important; }
 a { color: inherit; text-decoration: none; }
 button, a { -webkit-tap-highlight-color: var(--clear); }
 button:enabled, select, a { cursor: pointer; }
@@ -268,6 +268,8 @@ h1:focus { outline: none; }
   box-shadow: inset 0 0 0 1px var(--input-outline);
 }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
+textarea::placeholder { color: var(--text-placeholder); opacity: 1; }
+textarea.glass-input { min-height: 8rem; resize: vertical; line-height: 1.5; }
 input[aria-invalid="true"] { border-color: var(--error-border); box-shadow: inset 0 0 0 1px var(--error-border); }
 :where(input:not([type="radio"]), select, .glass-input):focus {
   border-color: var(--amber-mid);
@@ -496,6 +498,12 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .review-profile .button { width: 100%; }
 .profile-card { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
 .profile-card h2 { font-size: 1.05rem; }
+.bulk-paste { margin-bottom: 0.75rem; }
+.bulk-paste summary { min-height: var(--control-size); padding-block: 0.55rem; cursor: pointer; color: var(--amber-light); font-weight: 700; }
+.bulk-paste summary::marker { color: var(--amber-mid); }
+.bulk-paste > :not(summary) { margin-top: 0.7rem; }
+.bulk-paste p:not(.profile-status) { color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
+.bulk-paste .button { width: 100%; }
 .profile-details {
   margin: 0 0 1rem;
   padding-inline-start: 1.25rem;

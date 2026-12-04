@@ -76,6 +76,8 @@ El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-sur
 
 La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.
 
+El pegado rápido usa `<details class="card glass-surface bulk-paste">` en los pasos de remitente y destinatario. El `<summary>` tiene 48 px de alto, el `<textarea class="glass-input">` mantiene 16 px en Safari y un mensaje `role="status"` informa cuántos campos se completaron. El parser reconoce únicamente líneas rotuladas; la interfaz siempre deja visibles los campos editables y exige la revisión normal antes de registrar. El bloque pegado se borra del textarea al aplicar o cerrar el panel.
+
 El perfil para solicitudes futuras usa una acción secundaria independiente en la revisión, un diálogo nativo `.glass-modal` para la clave y una tarjeta `.card.glass-surface` en el primer paso para cargarlo o eliminarlo. Comunica el resultado con un mensaje `role="status"` y conserva la acción de registro como botón principal.
 
 ## Contraste y acceso
