@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.04.3";
+const WEB_RELEASE = "2026.12.04.4";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -3494,6 +3494,10 @@ function savePilotToken(token) {
 function showPilotGate(message, checking = false, retry = false) {
   const gate = $("pilot-gate");
   const hostAllowsCredentials = window.isSecureContext && !location.hostname.endsWith(".github.io");
+  if (!appStarted) {
+    $("auth-gate").hidden = true;
+    $("startup-status").hidden = true;
+  }
   $("pilot-title").textContent = pilotActive ? "Acceso de prueba" : "No pudimos conectar";
   $("pilot-description").hidden = !pilotActive;
   $("pilot-form").hidden = checking || !pilotActive || !hostAllowsCredentials;
@@ -3574,6 +3578,23 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) checkPilotExpiration();
 });
 
+function showInitialAccess() {
+  const header = $("app-header");
+  header.inert = true;
+  header.hidden = false;
+  $("startup-status").hidden = false;
+
+  // Los enlaces directos conservan su destino y el borrador se restaura tras el control de acceso.
+  if (pageParams.has("id") || pageParams.has("token_hash") || pageParams.has("code") ||
+      window.location.hash || guestWasSelected()) return;
+  try {
+    if (sessionStorage.getItem(WIZARD_DRAFT_KEY)) return;
+  } catch { /* No hay un borrador accesible para restaurar. */ }
+  const access = $("auth-gate");
+  access.inert = true;
+  access.hidden = false;
+}
+
 if (previewMode) {
   $("app-header").hidden = false;
   const picker = $("preview-screen");
@@ -3584,12 +3605,16 @@ if (previewMode) {
   fillPreviewWizard();
   showPreview(pageParams.get("preview"));
 } else {
+  showInitialAccess();
   void checkPilotAccess();
 }
 
 function startApp() {
   if (appStarted) return;
   appStarted = true;
+  $("startup-status").hidden = true;
+  $("app-header").inert = false;
+  $("auth-gate").inert = false;
   $("app-header").hidden = false;
   window.addEventListener("error", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));
   window.addEventListener("unhandledrejection", () => reportDiagnostic("JS_ERROR", activeDiagnosticScreen()));

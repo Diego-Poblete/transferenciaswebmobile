@@ -514,6 +514,7 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .profile-status:empty { position: absolute; }
 .profile-status:not(:empty) { margin-block: 0.5rem; }
 .profile-status[data-error="true"] { color: var(--error-text); }
+.startup-status { padding-inline: var(--gutter); }
 .access-view { padding: 1.2rem var(--gutter); }
 .access-choices, .account-tabs, .password-control {
   display: grid;

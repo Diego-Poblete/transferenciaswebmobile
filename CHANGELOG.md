@@ -2,6 +2,10 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.12.04.4 · Web
+
+- La portada muestra sus botones mientras verifica el acceso, sin dejar el lienzo vacío. Los controles se habilitan al recibir respuesta y los enlaces directos conservan su destino.
+
 ## 2026.12.04.3 · Web
 
 - La verificación inicial de la clave de prueba es silenciosa. Si el acceso piloto está desactivado, la web abre directamente la portada sin mostrar el diálogo «Acceso de prueba». Si se reactiva, la clave sigue solicitándose.
