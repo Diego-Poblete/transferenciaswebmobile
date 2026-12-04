@@ -68,7 +68,7 @@ La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con eti
 
 La portada de acceso presenta las opciones de cuenta y envío como invitado en una `.card.glass-surface`. El registro, el inicio de sesión y la recuperación usan diálogos nativos `.glass-modal`, campos `.glass-input` y mensajes `role="status"`. La vista de prueba abre los mismos diálogos sin conectar con el proveedor de identidad.
 
-El piloto abre `#pilot-gate` como diálogo nativo `.glass-modal` con fondo obsidiana. El encabezado recibe el foco al abrirse. El único campo pide la clave temporal y comunica el resultado mediante `role="status"`. La guía de pruebas sigue enlazada desde el diálogo.
+Cuando el piloto está activo, `#pilot-gate` abre un diálogo nativo `.glass-modal` con fondo obsidiana. El encabezado recibe el foco al abrirse. El único campo pide la clave temporal y comunica el resultado mediante `role="status"`. Con el piloto desactivado, la comprobación inicial es silenciosa y se entra sin diálogo. Si falla la conexión, el mismo diálogo muestra un error de conexión y la opción de reintentar.
 
 El menú de cuenta coloca **Mis datos**, **Destinatarios** y **Mis envíos** en una barra accesible con controles táctiles y navegación por flechas. Usa tarjetas `.card.glass-surface` para cada destinatario y envío. El selector de agenda conserva los desplegables de banco y el diseño del formulario de destino.
 

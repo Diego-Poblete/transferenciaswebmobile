@@ -2,6 +2,10 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.12.04.3 · Web
+
+- La verificación inicial de la clave de prueba es silenciosa. Si el acceso piloto está desactivado, la web abre directamente la portada sin mostrar el diálogo «Acceso de prueba». Si se reactiva, la clave sigue solicitándose.
+
 ## 2026.12.04.2 · API y planilla
 
 - Se elimina de `Solicitudes!AB2:AI1000` el desplegable de operadores que se había aplicado por error. Solo `AA` conserva la lista de nombres. `instalarTriggers()` configura AA y repara únicamente las validaciones antiguas que apuntan a `Operadores!C` en AB–AI; conserva cualquier otra validación.

@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.04.1";
+const WEB_RELEASE = "2026.12.04.3";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -3494,6 +3494,8 @@ function savePilotToken(token) {
 function showPilotGate(message, checking = false, retry = false) {
   const gate = $("pilot-gate");
   const hostAllowsCredentials = window.isSecureContext && !location.hostname.endsWith(".github.io");
+  $("pilot-title").textContent = pilotActive ? "Acceso de prueba" : "No pudimos conectar";
+  $("pilot-description").hidden = !pilotActive;
   $("pilot-form").hidden = checking || !pilotActive || !hostAllowsCredentials;
   $("pilot-retry").hidden = !retry;
   if (pilotActive && !hostAllowsCredentials) message = "Abre la dirección de pruebas HTTPS que te compartió operaciones. Aquí puedes consultar la guía y usar la vista simulada.";
@@ -3515,7 +3517,10 @@ async function checkPilotAccess(code) {
   pilotBusy = true;
   $("pilot-submit").disabled = true;
   $("pilot-retry").disabled = true;
-  showPilotGate(code === undefined ? "Comprobando acceso…" : "Verificando clave…", code === undefined);
+  // Al abrir la web, verifica el estado del piloto sin mostrar una pantalla intermedia.
+  if (code !== undefined || $("pilot-gate").open) {
+    showPilotGate(code === undefined ? "Comprobando acceso…" : "Verificando clave…", code === undefined);
+  }
   try {
     let stored = pilotToken;
     try { stored = stored || sessionStorage.getItem(PILOT_SESSION_KEY) || ""; } catch { /* Sesión en memoria. */ }
@@ -3546,7 +3551,7 @@ async function checkPilotAccess(code) {
       pilotTimer = setTimeout(checkPilotExpiration, pilotDeadline - Date.now() + 10);
     }
     for (const id of ["google-login-btn", "google-register-btn", "google-login-divider"]) $(id).hidden = pilotActive;
-    $("pilot-gate").close();
+    if ($("pilot-gate").open) $("pilot-gate").close();
     startApp();
   } catch {
     showPilotGate("No pudimos comprobar el acceso. Vuelve a intentar.", true, true);
