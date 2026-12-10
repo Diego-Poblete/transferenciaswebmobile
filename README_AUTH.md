@@ -12,11 +12,13 @@ En **SQL Editor → New query**, pega [supabase_schema.sql](supabase_schema.sql)
 
 En **Authentication → Sign In / Providers**, activa **Email** y elige si vas a exigir confirmación. Para clientes reales, activa la confirmación y configura un proveedor SMTP en **Authentication → Emails → SMTP Settings**. El correo de prueba integrado solo envía a miembros del equipo del proyecto. El SMTP personalizado está disponible en Supabase Free. Su proveedor, remitente y cuotas se gestionan aparte. [SMTP de Supabase](https://supabase.com/docs/guides/auth/auth-smtp)
 
-Para recuperación y confirmación desde otro navegador, configura las plantillas **Reset password** y **Confirm signup** con los enlaces siguientes. Sustituye únicamente el contenido visible si quieres ajustar el mensaje. La web muestra un botón que el cliente pulsa para validar el enlace. [Plantillas de Supabase](https://supabase.com/docs/guides/auth/auth-email-templates)
+Con el correo predeterminado de Supabase, solicita un enlace nuevo después de publicar la versión web `2026.12.10.2` y ábrelo en el mismo navegador. Puedes abrirlo en otra pestaña del mismo perfil. El navegador elimina el verificador compartido al consumirlo o al detectar que pasó su vigencia local de 30 minutos. La sesión sigue en la pestaña.
+
+Para recuperación y confirmación desde otro navegador, habilita el envío SMTP propio y configura las plantillas **Reset password** y **Confirm signup** con los enlaces siguientes. Sustituye únicamente el contenido visible si quieres ajustar el mensaje. La web abre la recuperación y el cliente pulsa **Verificar enlace** antes de elegir otra contraseña. [Plantillas de Supabase](https://supabase.com/docs/guides/auth/auth-email-templates)
 
 ```html
 <!-- Reset password -->
-<p><a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=recovery">Cambiar contraseña</a></p>
+<p><a href="{{ .SiteURL }}?token_hash={{ .TokenHash }}&amp;type=recovery">Cambiar contraseña</a></p>
 
 <!-- Confirm signup -->
 <p><a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=email">Confirmar correo</a></p>

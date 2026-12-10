@@ -46,6 +46,21 @@ window.transferAuth = (() => {
     return result.data;
   }
 
+  const RECOVERY_PKCE_KEY = "te-recovery-pkce:v1";
+  const RECOVERY_PKCE_MS = 30 * 60000;
+
+  function sharedRecoveryVerifier() {
+    try {
+      const recovery = JSON.parse(localStorage.getItem(RECOVERY_PKCE_KEY));
+      if (!recovery) return null;
+      if (Date.now() < recovery.expiresAt && Array.isArray(recovery.keys) && typeof recovery.value === "string") {
+        return recovery;
+      }
+      localStorage.removeItem(RECOVERY_PKCE_KEY);
+    } catch { /* La recuperación en la pestaña actual también funciona sin localStorage. */ }
+    return null;
+  }
+
   function tabStorage() {
     const memory = new Map();
     let storage;
@@ -55,13 +70,40 @@ window.transferAuth = (() => {
       storage.setItem(key, "1");
       storage.removeItem(key);
     } catch {
-      return {
+      storage = {
         getItem: (key) => memory.get(key) ?? null,
         setItem: (key, data) => memory.set(key, data),
         removeItem: (key) => memory.delete(key)
       };
     }
-    return storage;
+    return {
+      getItem(key) {
+        const tabValue = storage.getItem(key);
+        if (tabValue !== null || !key.endsWith("-code-verifier")) return tabValue;
+        const shared = sharedRecoveryVerifier();
+        return shared?.keys.includes(key) ? shared.value : null;
+      },
+      setItem(key, data) {
+        storage.setItem(key, data);
+        // El SDK marca solo el verificador de recuperación con /recovery.
+        // Las sesiones y los verificadores de inicio de sesión siguen en la pestaña.
+        if (!key.endsWith("-code-verifier") || !/^"[A-Za-z0-9._~=-]+\/recovery"$/.test(data)) return;
+        const shared = sharedRecoveryVerifier();
+        const keys = shared?.value === data ? [...new Set([...shared.keys, key])] : [key];
+        try {
+          localStorage.setItem(RECOVERY_PKCE_KEY, JSON.stringify({ keys, value: data,
+            expiresAt: Date.now() + RECOVERY_PKCE_MS }));
+        } catch { /* La misma pestaña mantiene su verificador. */ }
+      },
+      removeItem(key) {
+        const tabValue = storage.getItem(key);
+        storage.removeItem(key);
+        if (!key.endsWith("-code-verifier")) return;
+        const shared = sharedRecoveryVerifier();
+        if (!shared?.keys.includes(key) || tabValue !== null && tabValue !== shared.value) return;
+        try { localStorage.removeItem(RECOVERY_PKCE_KEY); } catch { /* El verificador tiene un vencimiento local. */ }
+      }
+    };
   }
 
   async function connect() {
@@ -81,9 +123,7 @@ window.transferAuth = (() => {
             }
           },
           auth: {
-            flowType: "pkce", storage: tabStorage(),
-            detectSessionInUrl: (url) => !url.searchParams.has("id") &&
-              (url.searchParams.has("code") || url.hash.includes("access_token="))
+            flowType: "pkce", storage: tabStorage(), detectSessionInUrl: false
           }
         });
         return client;
@@ -308,7 +348,16 @@ window.transferAuth = (() => {
       email, password, options: { data: { full_name: fullName, ...(pilotProof ? { pilot_proof: pilotProof } : {}) }, emailRedirectTo: returnUrl() }
     }),
     google: () => method("signInWithOAuth", { provider: "google", options: { redirectTo: returnUrl() } }),
-    sendReset: (email) => connect().then((api) => api.auth.resetPasswordForEmail(email, { redirectTo: returnUrl() })).then(value),
+    sendReset: (email) => connect().then((api) => api.auth.resetPasswordForEmail(email, { redirectTo: returnUrl() + "?auth=recovery" })).then(value),
+    async exchangeCallback(code, flowId) {
+      const api = await connect();
+      const result = value(await api.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined));
+      if (result?.session) {
+        user = result.user;
+        accessToken = result.session.access_token;
+      }
+      return result;
+    },
     verifyEmailLink: (token_hash, type) => method("verifyOtp", { token_hash, type }),
     updatePassword: (password) => method("updateUser", { password }),
     logout: () => method("signOut", { scope: "local" }),

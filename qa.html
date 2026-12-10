@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Guía de pruebas · Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.10.1">
+  <link rel="stylesheet" href="styles.css?v=2026.12.10.3">
   <style>
     .qa-content { display: grid; gap: 0.85rem; padding: 1.25rem var(--gutter) 2rem; }
     .qa-content > .section-heading { margin-bottom: 0.25rem; }
@@ -321,7 +321,12 @@
             </li>
             <li class="qa-case">
               <label class="qa-case-label"><input type="checkbox"><span><small>T09</small> Importes y medios de pago</span></label>
-              <p><strong>Haz esto.</strong> En Pruebas_Solicitudes, busca las filas DEMO de 99,99 USD y 100 USD. Márcalas y elige Pruebas Express → Ejecutar filas marcadas. Abre Vista previa en cada fila. Después, en QA, prueba monto vacío, cero, reglas que coinciden y ausencia de regla. <a href="https://github.com/Diego-Poblete/transferenciaswebmobile/blob/main/OPERACION.md#ejecuta-solicitudes-ficticias">Guía de la planilla</a></p>
+              <p id="demo-cuentas"><strong>Abre la demostración.</strong> Los enlaces muestran resultados guardados con cuentas ficticias. En la planilla, son las filas 8 a 10 de Pruebas_Solicitudes.</p>
+              <ul>
+                <li><a href="./?preview=cuenta-pago&amp;prueba=PRB-C0E19FE48324&amp;origen=USD&amp;destino=VES&amp;entorno=DEMO&amp;res=ASIGNADA&amp;medio=banco&amp;estado=OK&amp;envia=99.99&amp;recibe=999.9&amp;usd=99.99&amp;esperado=DEMO-USD-BAJO&amp;regla=DEMO-USD-BAJO&amp;base=USD_EQUIV&amp;min=0&amp;prioridad=10&amp;max=99.99">99,99 USD · DEMO-USD-BAJO</a></li>
+                <li><a href="./?preview=cuenta-pago&amp;prueba=PRB-558EA8587947&amp;origen=USD&amp;destino=VES&amp;entorno=DEMO&amp;res=ASIGNADA&amp;medio=banco&amp;estado=OK&amp;envia=100&amp;recibe=1000&amp;usd=100&amp;esperado=DEMO-USD-ALTO&amp;regla=DEMO-USD-ALTO&amp;base=USD_EQUIV&amp;min=100&amp;prioridad=10">100 USD · DEMO-USD-ALTO</a></li>
+                <li><a href="./?preview=cuenta-pago&amp;prueba=PRB-BD2543EAE16C&amp;origen=USD&amp;destino=VES&amp;entorno=DEMO&amp;res=ASIGNADA&amp;medio=banco&amp;estado=OK&amp;envia=100.01&amp;recibe=1000.1&amp;usd=100.01&amp;esperado=DEMO-USD-ALTO&amp;regla=DEMO-USD-ALTO&amp;base=USD_EQUIV&amp;min=100&amp;prioridad=10">100,01 USD · DEMO-USD-ALTO</a></li>
+              </ul>
               <p><strong>Debe pasar esto.</strong> Aparece DEMO-USD-BAJO para 99,99 y DEMO-USD-ALTO para 100. Si dos reglas coinciden gana la de menor número de prioridad. Un monto inválido queda bloqueado. Un caso sin cuenta indica cómo contactar a operaciones.</p>
             </li>
           </ol>

@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.12.10.1";
+const API_RELEASE = "2026.12.10.2";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -104,6 +104,7 @@ const PAYMENT_ACCOUNT_EXAMPLES = [
     "Cuenta Corriente", "00-111-22233-44", "Diego Poblete", "12.345.678-9", "dapm18@gmail.com",
     "Cuenta general de respaldo."]
 ];
+const SAMPLE_PAYMENT_WARNING = "PRUEBA · Cuenta de muestra. No realices pagos ni transferencias.";
 const SAMPLE_PAYMENT_NUMBERS = new Set(PAYMENT_ACCOUNT_EXAMPLES.map((row) => row[10].replace(/\D/g, "")));
 const RECEIPT_FORMATS = Object.freeze([
   { signature: "137,80,78,71,13,10,26,10", mime: "image/png", extension: "png", names: /\.png$/i },
@@ -205,7 +206,7 @@ function doPost(event) {
     if (payload.action === "pilotSignup") {
       return json_(pilot && length <= 768 ? pilotSignup_(pilot, payload.email) : failure_("INVALID_REQUEST", "Revisa el registro de prueba."));
     }
-    if (payload.action === "config") return json_({ ok: true, ...readOperationalSettings_(getSheet_().getParent()) });
+    if (payload.action === "config") return json_({ ok: true, samplePaymentSupported: true, ...readOperationalSettings_(getSheet_().getParent()) });
     if (payload.action === "diagnostic") {
       if (pilot) delete payload.pilotSession;
       return json_(receiveDiagnostic_(payload, length));
@@ -240,6 +241,10 @@ function doPost(event) {
 
     const settings = readOperationalSettings_(sheet.getParent());
     const order = validateOrder_(payload, settings);
+    const samplePayment = payload.pruebaPago === true;
+    if (samplePayment && (order.originCurrency !== "USD" || order.originBank !== DEFAULT_PAYMENT_METHOD)) {
+      invalid_("La prueba de cuentas de muestra usa USD y Transferencia bancaria.");
+    }
     const quote = { ...getQuote_(order.originCurrency, order.destinationCurrency, settings.manualRates),
       commissionPercent: settings.commissionPercent };
     if (payload.quoteDay !== quote.day || payload.rate !== quote.rate ||
@@ -266,12 +271,16 @@ function doPost(event) {
       const note = { requestKey: payload.requestKey,
         whatsappNotification: { status: "pending", token: payload.receiptToken, attempts: 0, retryAt: 0 } };
       note.receiptTokenHash = sha256Hex_(payload.receiptToken);
+      if (samplePayment) note.samplePayment = true;
       if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
       try {
         note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
-          sheet.getParent(), payload.formVersion === 2 ? order.originBank : "");
+          sheet.getParent(), payload.formVersion === 2 ? order.originBank : "", samplePayment);
       } catch {
         saveServerIncident_(sheet.getParent(), "PAYMENT_RULES_ERROR", "revision");
+      }
+      if (samplePayment && !note.depositAccount) {
+        return failure_("INVALID_REQUEST", "No hay una cuenta de muestra activa para este total. Revisa los tramos en Cuentas_Pago.");
       }
       if (!note.depositAccount) saveServerIncident_(sheet.getParent(), "PAYMENT_ACCOUNT_UNASSIGNED", "revision");
       writeOrder_(sheet, index, order, note);
@@ -339,15 +348,18 @@ function onEditInstallable(event) {
     for (let index = first; index <= last; index += 1) {
       const order = readOrder_(sheet, index);
       if (!ID_PATTERN.test(order.id)) continue;
+      const note = readNote_(sheet, index);
+      if (note.samplePayment) {
+        if (statusEdited && order.status !== STATUSES[0]) sheet.getRange(index, COLUMN.STATUS).setValue(STATUSES[0]);
+        continue;
+      }
       if (!statusEdited) {
         if (order.status === STATUSES[2]) {
           sheet.getRange(index, COLUMN.FINAL_WHATSAPP).setFormula(hyperlink_(whatsAppLinks_(order)[1], "Transferencia Lista"));
-          const note = readNote_(sheet, index);
           if (note.clientCompleted) sendPendingEmails_(sheet, index, order, note);
         }
         continue;
       }
-      const note = readNote_(sheet, index);
       if (order.status !== STATUSES[2] && note.completedAt) {
         delete note.completedAt;
         delete note.completedTracking;
@@ -1123,9 +1135,10 @@ function preparePaymentAccountsSheet_(spreadsheet) {
   return sheet;
 }
 
-function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent(), paymentMethod = "") {
+function evaluarCuentaPago(monedaOrigen, montoOrigenNum, montoUsdEquiv, spreadsheet = getSheet_().getParent(), paymentMethod = "", samplePayment = false) {
   const sheet = preparePaymentAccountsSheet_(spreadsheet);
-  return selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod)?.account ?? null;
+  return selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEquiv, paymentMethod,
+    samplePayment ? "muestra" : false)?.account ?? null;
 }
 
 // Ejecutar desde el editor. Los importes representan el total a pagar, en USD.
@@ -1137,7 +1150,9 @@ function diagnosticarCuentasPagoUSD() {
   const methods = [...new Set([...(settings.paymentMethods.TODOS || []), ...(settings.paymentMethods.US || [])])];
   const totals = [99.99, 100, 100.01, 200];
   const results = methods.flatMap((medio) => totals.map((totalAPagarUSD) => ({
-    medio, totalAPagarUSD, cuentaAsignada: Boolean(selectPaymentAccount_(sheet, "USD", totalAPagarUSD, totalAPagarUSD, medio))
+    medio, totalAPagarUSD, cuentaAsignada: Boolean(selectPaymentAccount_(sheet, "USD", totalAPagarUSD, totalAPagarUSD, medio)),
+    reglaMuestra: medio === DEFAULT_PAYMENT_METHOD ?
+      selectPaymentAccount_(sheet, "USD", totalAPagarUSD, totalAPagarUSD, medio, "muestra")?.account.id ?? "" : ""
   })));
   console.info(JSON.stringify(results));
   return results;
@@ -1198,11 +1213,19 @@ function selectPaymentAccount_(sheet, monedaOrigen, montoOrigenNum, montoUsdEqui
         (row[6] !== "" && !Number.isFinite(max)) || max < min ||
         !Number.isFinite(amount) || !(amount >= min && amount <= max)) return;
 
-    if (!id || !alias || !bank || !accountNumber || !holder ||
-        (/^[\d\s.-]+$/.test(accountNumber) && SAMPLE_PAYMENT_NUMBERS.has(accountNumber.replace(/\D/g, ""))) ||
-        document.replace(/[^\dk]/gi, "") === "123456789") return;
+    if (!id || !alias || !bank || !accountNumber || !holder) return;
+    const sampleNumber = /^[\d\s.-]+$/.test(accountNumber) &&
+      SAMPLE_PAYMENT_NUMBERS.has(accountNumber.replace(/\D/g, ""));
+    const sampleDocument = document.replace(/[^\dk]/gi, "") === "123456789";
+    const sample = demo === "muestra";
+    if (sample) {
+      const example = PAYMENT_ACCOUNT_EXAMPLES.slice(0, 2).find(([rule]) => rule === id);
+      if (!example || monedaOrigen !== "USD" || paymentMethod !== DEFAULT_PAYMENT_METHOD ||
+          !sampleDocument || accountNumber !== example[10]) return;
+    } else if (sampleNumber || sampleDocument) return;
     candidates.push({ priority, index, min, max, amount, mode,
-      account: { id, alias, bank, accountType, accountNumber, holder, document, email, instructions } });
+      account: { id, alias: sample ? "PRUEBA · " + alias : alias, bank, accountType, accountNumber, holder, document,
+        email: sample ? "" : email, instructions: sample ? SAMPLE_PAYMENT_WARNING : instructions } });
   });
   candidates.sort((a, b) => a.priority - b.priority || a.index - b.index);
   return candidates[0] ?? null;
@@ -1341,6 +1364,7 @@ function uploadReceipt_(payload) {
     if (!note.receiptTokenHash) {
       return failure_("INVALID_RECEIPT_LINK", "Para esta solicitud, envía el comprobante al operador por WhatsApp.");
     }
+    if (note.samplePayment) return failure_("PAYMENT_CLOSED", SAMPLE_PAYMENT_WARNING);
     const order = readOrder_(sheet, index);
     if (order.status !== STATUSES[0]) {
       return failure_("PAYMENT_CLOSED", "El pago ya avanzó de etapa. Actualiza el seguimiento.");
@@ -1424,9 +1448,9 @@ function replay_(sheet, payload) {
   return publicOrder_(order, note, true, orderContact_(sheet, index));
 }
 
-function n8nAccountText_(account) {
+function n8nAccountText_(account, samplePayment = false) {
   if (!account) return "";
-  return [
+  const details = [
     ["Cuenta asignada", account.alias],
     ["ID de regla", account.id],
     ["Banco o plataforma", account.bank],
@@ -1435,9 +1459,10 @@ function n8nAccountText_(account) {
     ["Titular", account.holder],
     ["Documento del titular", account.document],
     ["Correo para comprobante", account.email],
-    ["Instrucciones", account.instructions]
+    ["Instrucciones", samplePayment ? "" : account.instructions]
   ].filter(([, value]) => String(value ?? "").trim())
     .map(([label, value]) => `${label}: ${String(value).trim()}`).join("\n");
+  return samplePayment ? `${SAMPLE_PAYMENT_WARNING}\n\n${details}` : details;
 }
 
 function buildN8nNotification_(order, note) {
@@ -1455,7 +1480,7 @@ function buildN8nNotification_(order, note) {
       montoEnvio: money_(order.originAmount, order.originCurrency),
       montoRecibe: money_(order.destinationAmount, order.destinationCurrency),
       totalDepositar: money_(order.totalDue, order.originCurrency),
-      cuentaPago: n8nAccountText_(note.depositAccount),
+      cuentaPago: n8nAccountText_(note.depositAccount, note.samplePayment),
       trackingUrl: trackingUrl_(order.id, token)
     }
   };
@@ -1631,16 +1656,16 @@ function writeOrder_(sheet, index, order, note) {
   sheet.getRange(index, ORDER_FINANCE_COLUMN + 4).setNumberFormat("@");
   saveNote_(sheet, index, note);
 
-  const [confirmLink, finalLink] = whatsAppLinks_(order);
+  const [confirmLink, finalLink] = note.samplePayment ? ["", ""] : whatsAppLinks_(order);
   sheet.getRange(index, 1, 1, ORDER_FINANCE_COLUMN + ORDER_FINANCE_HEADERS.length - 1).setValues([[
-    order.id, order.date, order.status, hyperlink_(confirmLink, "Confirmar Datos"),
-    hyperlink_(finalLink, "Transferencia Lista"), sheetText_(order.senderName),
+    order.id, order.date, order.status, confirmLink ? hyperlink_(confirmLink, "Confirmar Datos") : "",
+    finalLink ? hyperlink_(finalLink, "Transferencia Lista") : "", sheetText_(order.senderName),
     sheetText_(order.senderDocument), sheetText_(order.senderEmail), sheetText_(order.senderPhone),
     order.originCountry, order.originCurrency, order.originAmount, order.rate, order.destinationCountry,
     order.destinationCurrency, order.destinationAmount, sheetText_(order.originBank), sheetText_(order.reference),
     sheetText_(order.recipientName), sheetText_(order.recipientDocument), sheetText_(order.recipientBank),
     order.accountType, sheetText_(order.accountNumber), sheetText_(order.recipientEmail),
-    note.depositAccount ? sheetText_(note.depositAccount.id + " - " + note.depositAccount.bank) : "",
+    note.depositAccount ? sheetText_((note.samplePayment ? "PRUEBA · " : "") + note.depositAccount.id + " - " + note.depositAccount.bank) : "",
     "", "", ...[order.senderNationality, order.payerName, order.payerEmail].map(sheetText_),
     order.commissionPercent, order.commissionAmount, order.totalDue, "", ""
   ]]);
@@ -1695,6 +1720,7 @@ function publicOrder_(order, note, authorized, operatorWhatsapp = "") {
     destinatarioNombre: order.recipientName,
     destinatarioBanco: order.recipientBank,
     ...(operatorWhatsapp ? { operatorWhatsapp } : {}),
+    ...(note.samplePayment ? { pruebaPago: true } : {}),
     ...(order.status === STATUSES[0] ? { depositAccount: note.depositAccount ?? null } : {}),
     ...(note.receiptTokenHash ? {
       comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2
@@ -1709,7 +1735,7 @@ function validFinalAmount_(order) {
 }
 
 function voucherReady_(order, note) {
-  return order.status === STATUSES[2] && validFinalAmount_(order) && Boolean(note.completedAt);
+  return !note.samplePayment && order.status === STATUSES[2] && validFinalAmount_(order) && Boolean(note.completedAt);
 }
 
 function downloadVoucher_(payload) {
@@ -1983,14 +2009,15 @@ function enviarResumenOperativo() {
       const last = sheet.getLastRow();
       if (!operatorEmail || last < 2 || props.getProperty(OPERATIONS_DIGEST_DAY) === day) return;
       const orders = sheet.getRange(2, COLUMN.ID, last - 1, COLUMN.STATUS).getValues();
-      const receipts = sheet.getRange(2, ORDER_RECEIPT_COLUMN, last - 1, 1).getValues();
+      const paymentRows = sheet.getRange(2, PAYMENT_ACCOUNT_COLUMN, last - 1, 2).getValues();
       const counts = { waitingForPayment: 0, receiptsToReview: 0, readyToSend: 0 };
       orders.forEach(([id, , status], index) => {
-        if (!ID_PATTERN.test(id)) return;
+        const [account, receipt] = paymentRows[index];
+        if (!ID_PATTERN.test(id) || String(account).startsWith("PRUEBA · ")) return;
         const stage = normalizeStatus_(status);
         if (stage === STATUSES[1]) counts.readyToSend += 1;
         if (stage === STATUSES[0]) {
-          if (receipts[index][0]) counts.receiptsToReview += 1;
+          if (receipt) counts.receiptsToReview += 1;
           else counts.waitingForPayment += 1;
         }
       });
@@ -2018,7 +2045,7 @@ function completedTrackingUrl_(sheet, index, order, note) {
 }
 
 function sendPendingEmails_(sheet, index, order, note) {
-  if (order.status !== STATUSES[2]) return;
+  if (order.status !== STATUSES[2] || note.samplePayment) return;
   const ready = voucherReady_(order, note);
   sendOnce_(sheet, index, note, "clientCompleted", () => {
     const { copyRecipient } = readNotificationSettings_(sheet.getParent());
@@ -2055,12 +2082,13 @@ function sendOnce_(sheet, index, note, key, send, errorCode = "MAIL_ERROR", scre
 }
 
 function sendInitialTracking_(sheet, index, order, note, token) {
+  if (note.samplePayment) return;
   sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token),
     "MAIL_CLIENT_INITIAL_ERROR", "revision");
 }
 
 function sendOperatorRegistration_(sheet, index, order, note) {
-  if (note.operatorRegistrationSent) return;
+  if (note.samplePayment || note.operatorRegistrationSent) return;
   let operatorEmail;
   let operatorMailEnabled;
   try {

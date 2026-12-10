@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.10.1";
+const WEB_RELEASE = "2026.12.10.3";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -68,6 +68,7 @@ const TEST_VALIDATION = Object.freeze({
 });
 const pageParams = new URLSearchParams(window.location.search);
 const previewMode = pageParams.has("preview");
+const samplePaymentMode = !previewMode && pageParams.get("prueba_pago") === "1";
 const testPreview = previewMode ? readTestPreview() : null;
 const PREVIEW_SCREENS = {
   acceso: { label: "Inicio de sesión y modo invitado", access: true },
@@ -625,7 +626,8 @@ async function getSiteSettings() {
       if (result?.ok && result.paymentMethods && result.manualRates) {
         siteSettings = {
           paymentMethods: result.paymentMethods, manualRates: result.manualRates,
-          rateSources: result.rateSources || {}, commissionPercent: result.commissionPercent ?? 0
+          rateSources: result.rateSources || {}, commissionPercent: result.commissionPercent ?? 0,
+          samplePaymentSupported: result.samplePaymentSupported === true
         };
       } else {
         reportDiagnostic("CONFIG_ERROR", "cotizacion");
@@ -910,162 +912,16 @@ function clearFieldErrors() {
   showWizardMessage();
 }
 
-function normalizePasteLabel(value) {
-  return String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
-
-// Solo reconoce campos rotulados. No interpreta bloques ambiguos ni registra una solicitud.
-function parseBulkPaste(text) {
-  const fields = {};
-  const labels = {
-    name: /^(nombre|nombre completo|nombre y apellido[s]?|nombre del destinatario|destinatario|beneficiario|titular|nombre del titular|razon social)$/,
-    document: /^(documento|documento de identidad|documento del titular|cedula|cedula o rif|rut|dni|rif|pasaporte)$/,
-    bank: /^(banco|banco destino|banco de destino|entidad|entidad de destino)$/,
-    accountType: /^(tipo de cuenta|tipo cuenta|metodo de recepcion|como recibira)$/,
-    accountNumber: /^(cuenta|numero de cuenta|numero de cuenta bancaria|cuenta bancaria|telefono pago movil|llave pix|numero de telefono)$/,
-    email: /^(correo|correo electronico|correo del destinatario|email|e mail)$/
-  };
-  const skipped = new Set();
-  const conflicted = new Set();
-  for (const line of String(text).split(/\r?\n/).slice(0, 60)) {
-    if (!line.trim()) continue;
-    const match = /^\s*(?:[-•]\s*)?([^:：]{2,60})[:：]\s*(.+?)\s*$/.exec(line);
-    if (!match) {
-      skipped.add("líneas sin etiqueta");
-      continue;
-    }
-    const label = normalizePasteLabel(match[1]);
-    const value = match[2].replace(/^\*+|\*+$/g, "").trim();
-    const key = Object.keys(labels).find((name) => labels[name].test(label));
-    if (!key || !value || conflicted.has(key)) {
-      if (!key) skipped.add(label);
-      continue;
-    }
-    if (fields[key] && fields[key] !== value) {
-      delete fields[key];
-      conflicted.add(key);
-      skipped.add(label + " repetido");
-      continue;
-    }
-    fields[key] = value;
-  }
-  return { fields, skipped: [...skipped] };
-}
-
-function pasteTextField(id, value) {
-  const field = $(id);
-  if (!value || value.length > field.maxLength) return false;
-  field.value = value;
-  return true;
-}
-
 function bankBelongsElsewhere(value, country) {
-  const name = normalizePasteLabel(value);
-  const matches = (banks) => banks.some((bank) => normalizePasteLabel(bank) === name);
-  const own = country === "VE" ? BANKS_VE.map(([, bank]) => bank) : RECIPIENT_BANKS[country] || [];
+  const normalize = (name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const name = normalize(value);
+  const matches = (banks) => banks.some((bank) => normalize(bank) === name);
+  const venezuelanBanks = BANKS_VE.map(([, bank]) => bank);
+  const own = country === "VE" ? venezuelanBanks : RECIPIENT_BANKS[country] || [];
   if (matches(own)) return false;
   return Object.entries(RECIPIENT_BANKS).some(([code, banks]) => code !== country && matches(banks)) ||
-    country !== "VE" && matches(BANKS_VE.map(([, bank]) => bank));
-}
-
-function pasteRecipientBank(value) {
-  if (destinationSelect.value === "VE") {
-    const code = /^\s*(\d{4})\b/.exec(value)?.[1] ||
-      BANKS_VE.find(([, name]) => normalizePasteLabel(name) === normalizePasteLabel(value))?.[0];
-    if (!code || !BANKS_VE.some(([bankCode]) => bankCode === code)) return false;
-    $("recipient-bank-ve").value = code;
-    return true;
-  }
-  if (value.length > $("recipient-bank").maxLength || bankBelongsElsewhere(value, destinationSelect.value)) return false;
-  const bank = RECIPIENT_BANKS[destinationSelect.value]?.find((name) =>
-    normalizePasteLabel(name) === normalizePasteLabel(value));
-  $("recipient-bank-picker").value = bank || CUSTOM_BANK;
-  $("recipient-bank").value = bank || value;
-  updateRecipientBankPicker();
-  return true;
-}
-
-function pasteRecipientAccountType(value) {
-  const type = normalizePasteLabel(value);
-  const ve = destinationSelect.value === "VE";
-  const name = ve ? "account-type-ve" : "account-type";
-  const selected = ve ? (/pago movil/.test(type) ? PAYMENT_MOBILE_VE :
-    /transferencia/.test(type) ? "Transferencia bancaria" : "") :
-    /corriente/.test(type) ? "Cuenta Corriente" :
-      /vista|debito/.test(type) ? "Cuenta Vista / Débito" :
-        /ahorro/.test(type) ? "Ahorros" :
-          /pago movil|pix|billetera/.test(type) ? WALLET_TYPE : "";
-  const radio = Array.from(wizard.querySelectorAll(`input[name="${name}"]`))
-    .find((input) => input.value === selected);
-  if (!radio) return false;
-  radio.checked = true;
-  updateAccountField(true);
-  return true;
-}
-
-let stagedRecipientPaste = null;
-
-function resetRecipientPaste() {
-  stagedRecipientPaste = null;
-  $("paste-recipient-preview").hidden = true;
-  $("paste-recipient-preview").replaceChildren();
-  $("paste-recipient-apply").textContent = "Revisar datos pegados";
-}
-
-function applyBulkPaste() {
-  const input = $("paste-recipient-text");
-  const status = $("paste-recipient-status");
-  const country = destinationSelect.value;
-  const pending = stagedRecipientPaste;
-  if (!pending || pending.text !== input.value || pending.country !== country) {
-    resetRecipientPaste();
-    const { fields, skipped } = parseBulkPaste(input.value);
-    const descriptions = { name: "Titular", document: "Documento", bank: "Banco", accountType: "Tipo de cuenta",
-      accountNumber: "Cuenta o teléfono", email: "Correo" };
-    if (fields.bank && bankBelongsElsewhere(fields.bank, country)) {
-      status.dataset.error = "true";
-      status.textContent = "El banco pegado corresponde a otro país. Corrige el banco o cambia el destino en Transferencia.";
-      return;
-    }
-    if (!Object.keys(fields).length) {
-      status.dataset.error = "true";
-      status.textContent = "No reconocí datos. Escribe una línea por campo, por ejemplo «Nombre: Ana Pérez».";
-      return;
-    }
-    stagedRecipientPaste = { text: input.value, country, fields, skipped };
-    const preview = $("paste-recipient-preview");
-    preview.replaceChildren(...Object.entries(fields).map(([key, value]) => {
-      const line = document.createElement("p");
-      line.textContent = descriptions[key] + ": " + value;
-      return line;
-    }));
-    preview.hidden = false;
-    $("paste-recipient-apply").textContent = "Aplicar datos al formulario";
-    status.dataset.error = "false";
-    status.textContent = skipped.length ? "Revisa la vista previa. Quedó sin aplicar: " + skipped.join(", ") + "." :
-      "Revisa los datos para " + COUNTRIES[country].name + " antes de aplicarlos.";
-    return;
-  }
-  const { fields, skipped } = pending;
-  const copy = (key, id, label) => {
-    if (fields[key] && !pasteTextField(id, fields[key])) skipped.push(label);
-  };
-  updateAccountField(true);
-  const digits = fields.accountNumber?.replace(/[\s-]/g, "") || "";
-  const inferredBank = country === "VE" && /^\d{20}$/.test(digits) ? digits.slice(0, 4) : "";
-  if ((fields.bank || inferredBank) && !pasteRecipientBank(fields.bank || inferredBank)) skipped.push("banco");
-  if (fields.accountType && !pasteRecipientAccountType(fields.accountType)) skipped.push("tipo de cuenta");
-  copy("name", "recipient-name", "nombre");
-  copy("document", "recipient-document", "documento");
-  copy("accountNumber", "recipient-account", "cuenta");
-  copy("email", "recipient-email", "correo");
-  resetRecipientPaste();
-  input.value = "";
-  status.dataset.error = "false";
-  status.textContent = skipped.length ? "Revisa los campos del formulario. Completa manualmente: " + skipped.join(", ") + "." :
-    "Datos aplicados. Revisa los campos del destinatario antes de continuar.";
-  saveWizardDraft();
+    (country !== "VE" && matches(venezuelanBanks));
 }
 
 function validateFields(index) {
@@ -1301,6 +1157,7 @@ function buildPayload(attempt, usdRate) {
   return {
     ...attempt,
     formVersion: 2,
+    ...(samplePaymentMode ? { pruebaPago: true } : {}),
     senderName: value("sender-name"),
     senderNationality: value("sender-nationality"),
     senderDocument: value("sender-document"),
@@ -1373,7 +1230,8 @@ async function postAppsScript(payload, timeout, controller) {
 }
 
 function confirmedRegistration(result, attempt) {
-  return result?.ok === true && result.id === attempt.id && validTracking(result);
+  return result?.ok === true && result.id === attempt.id && Boolean(result.pruebaPago) === Boolean(attempt.pruebaPago) &&
+    validTracking(result);
 }
 
 async function lookupRegistration(attempt) {
@@ -1429,6 +1287,19 @@ async function registerTransfer() {
   const started = performance.now();
   try {
     let verifyFirst = Boolean(pendingAttempt);
+    if (pendingAttempt && Boolean(pendingAttempt.pruebaPago) !== samplePaymentMode) {
+      showWizardMessage(pendingAttempt.pruebaPago
+        ? "Verifica este intento desde el enlace de prueba de cuentas."
+        : "Hay una solicitud anterior por verificar. Ábrela desde la página habitual antes de iniciar otra.");
+      return;
+    }
+    if (samplePaymentMode) {
+      const settings = await getSiteSettings();
+      if (!settings.samplePaymentSupported) {
+        showWizardMessage("Actualiza Apps Script a la versión compatible con las cuentas de muestra.");
+        return;
+      }
+    }
     if (!pendingAttempt) {
       await updateQuote();
       if (!sameQuote(quote, acceptedQuote)) {
@@ -1437,7 +1308,7 @@ async function registerTransfer() {
       }
       const usdRate = quote.origin === "USD" ? 1 : (await getRates(quote.origin, quote.day)).rates.USD;
       pendingAttempt = buildPayload(buildAttempt(quote.day), usdRate);
-      pendingAccountContext = accountUser ? {
+      pendingAccountContext = accountUser && !samplePaymentMode ? {
         uid: accountUser.id, saveRecipient: $("save-recipient-toggle").checked,
         prefix: COUNTRIES[phoneCountrySelect.value].prefix
       } : null;
@@ -1453,8 +1324,8 @@ async function registerTransfer() {
       if (confirmedRegistration(result, pendingAttempt)) {
         if (performance.now() - started >= 4000) reportDiagnostic("REGISTER_SLOW", "revision", performance.now() - started);
         const { receiptToken } = pendingAttempt;
-        accountSyncJob = prepareAccountSync(pendingAttempt, result);
-        trackEvent("generate_lead");
+        accountSyncJob = result.pruebaPago ? null : prepareAccountSync(pendingAttempt, result);
+        if (!result.pruebaPago) trackEvent("generate_lead");
         resetWizard();
         openTracking(result.id, result, result.comprobanteHabilitado ? receiptToken : "");
         void saveAccountOrder(accountSyncJob);
@@ -1790,7 +1661,10 @@ function renderDeposit(result, completed) {
 
   $("deposit-rule-badge").textContent = account.alias || account.id || "Cuenta asignada";
   $("deposit-exact-amount").textContent = exactAmount;
-  $("deposit-description").textContent = result.comprobanteRecibido
+  const sample = result.pruebaPago === true;
+  $("copy-deposit-amount").hidden = $("copy-all-deposit").hidden = sample;
+  $("deposit-description").textContent = sample ? "Datos bancarios de muestra para verificar el tramo. No realices pagos." :
+    result.comprobanteRecibido
     ? "Tu comprobante está en revisión. Conserva estos datos para tu registro."
     : "Transfiere el monto exacto a la siguiente cuenta y luego sube tu comprobante abajo.";
   $("deposit-instructions").textContent = account.instructions || "";
@@ -1804,7 +1678,7 @@ function renderDeposit(result, completed) {
     const text = document.createElement("span");
     text.textContent = value;
     detail.append(text);
-    if (copyable) {
+    if (copyable && !sample) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button btn-glass-secondary deposit-copy";
@@ -1824,7 +1698,7 @@ function renderDeposit(result, completed) {
     ...fields.map(([label, value]) => `${label}: ${value}`)
   ];
   if (account.instructions) lines.push(`Instrucciones: ${account.instructions}`);
-  depositCopy = { amount: String(total), all: lines.join("\n") };
+  depositCopy = sample ? null : { amount: String(total), all: lines.join("\n") };
   $("deposit-card").hidden = false;
 }
 
@@ -1845,7 +1719,7 @@ function renderPayment(result, completed) {
   const received = Boolean(result.comprobanteRecibido);
   if (received || completed !== 1) $("share-receipt").hidden = true;
   receiptFormat = result.comprobanteFormato === 2 ? 2 : 1;
-  $("payment-card").hidden = completed !== 1;
+  $("payment-card").hidden = completed !== 1 || result.pruebaPago === true;
   $("receipt-form").hidden = received || !result.comprobanteHabilitado || !trackingReceiptToken;
   $("receipt-link-hint").hidden = received || Boolean(result.comprobanteHabilitado);
   $("payment-description").textContent = received
@@ -2457,9 +2331,6 @@ async function submitProfile(event) {
 function resetWizard(withPreviewData = previewMode) {
   clearWizardDraft();
   wizard.reset();
-  $("paste-recipient").open = false;
-  $("paste-recipient-status").textContent = "";
-  resetRecipientPaste();
   originSelect.value = DEFAULT_ORIGIN_COUNTRY;
   destinationSelect.value = "VE";
   phonePrefixEdited = false;
@@ -2746,10 +2617,14 @@ function closeAccountSession(focus = true) {
 }
 
 function setPasswordRecovery(user) {
+  if (!user || passwordRecovery && recoveryUser?.id === user.id) return;
   passwordRecovery = true;
   recoveryUser = user;
   if (accountUser && accountUser.id !== user.id) closeAccountSession(false);
   showAccess(false);
+  $("reset-password-title").textContent = "Nueva contraseña";
+  $("reset-password-actions").hidden = true;
+  $("reset-password-form").hidden = false;
   $("reset-password-form").reset();
   showProfileStatus("reset-password-status", "");
   if (!$("reset-password-modal").open) $("reset-password-modal").showModal();
@@ -3096,7 +2971,7 @@ $("forgot-password-btn").addEventListener("click", () => {
   }
   void runAuthAction($("forgot-password-btn"), "login-status", "Enviando…", async () => {
     await transferAuth.sendReset(email.value.trim());
-    showProfileStatus("login-status", "Si el correo corresponde a una cuenta, recibirás un enlace para recuperar la contraseña.");
+    showProfileStatus("login-status", "Si el correo corresponde a una cuenta, recibirás un enlace. Ábrelo en este mismo navegador.");
   });
 });
 for (const [id, status] of [["google-login-btn", "login-status"], ["google-register-btn", "register-status"]]) {
@@ -3123,6 +2998,13 @@ $("reset-password-form").addEventListener("submit", (event) => {
   });
 });
 function cancelRecovery() {
+  if (authBusy || $("close-password-reset").disabled) return;
+  if (!passwordRecovery) {
+    clearPendingAuthLink();
+    $("reset-password-modal").close();
+    focusHeading($("access-title"));
+    return;
+  }
   void runAuthAction($("close-password-reset"), "reset-password-status", "Cerrando…", async () => {
     await transferAuth.logout();
     passwordRecovery = false;
@@ -3136,11 +3018,9 @@ $("confirm-account-email").addEventListener("click", () => {
   if (!authMailAction) return;
   void runAuthAction($("confirm-account-email"), "access-status", "Verificando…", async () => {
     const { user } = await transferAuth.verifyEmailLink(authMailAction.hash, authMailAction.type);
-    const type = authMailAction.type;
-    if (type === "recovery") setPasswordRecovery(user);
     clearPendingAuthLink();
     $("confirm-account-email").hidden = true;
-    if (type !== "recovery") enterAccount(user);
+    enterAccount(user);
   });
 });
 bindIntegration("continue-guest-btn", "click", () => {
@@ -3359,7 +3239,6 @@ wizard.addEventListener("change", (event) => {
     void updateQuote();
     trackQuotePair();
   }
-  if (event.target === destinationSelect) resetRecipientPaste();
   if (event.target === destinationSelect || ["account-type", "account-type-ve"].includes(event.target.name)) updateAccountField();
   saveWizardDraft();
 });
@@ -3382,15 +3261,6 @@ $("swap").addEventListener("click", () => {
   void updateQuote();
   trackQuotePair();
   saveWizardDraft();
-});
-
-bindIntegration("paste-recipient-apply", "click", applyBulkPaste);
-$("paste-recipient-text").addEventListener("input", resetRecipientPaste);
-$("paste-recipient").addEventListener("toggle", () => {
-  if ($("paste-recipient").open) return;
-  $("paste-recipient-text").value = "";
-  $("paste-recipient-status").textContent = "";
-  resetRecipientPaste();
 });
 
 bindIntegration("wizard", "submit", (event) => {
@@ -3708,10 +3578,59 @@ function pendingAuthLink(hash, type) {
   return null;
 }
 
+function showPasswordLink(message, { verify = false, retry = true, error = false } = {}) {
+  $("reset-password-title").textContent = "Recuperar contraseña";
+  $("reset-password-actions").hidden = !(verify || retry);
+  $("verify-password-link").hidden = !verify;
+  $("retry-password-link").hidden = !retry;
+  $("reset-password-form").hidden = true;
+  const dialog = $("reset-password-modal");
+  if (!dialog.open) dialog.showModal();
+  showProfileStatus("reset-password-status", message, error);
+  (verify ? $("verify-password-link") : retry ? $("retry-password-link") : $("close-password-reset")).focus();
+}
+
+$("verify-password-link").addEventListener("click", () => {
+  if (authMailAction?.type !== "recovery") return;
+  void runAuthAction($("verify-password-link"), "reset-password-status", "Verificando…", async () => {
+    const { user } = await transferAuth.verifyEmailLink(authMailAction.hash, "recovery");
+    if (!user) throw new Error("Sesión de recuperación no disponible.");
+    clearPendingAuthLink();
+    setPasswordRecovery(user);
+  });
+});
+$("retry-password-link").addEventListener("click", () => {
+  clearPendingAuthLink();
+  $("reset-password-modal").close();
+  openAuthDialog("login-modal", "login-email");
+  if ($("login-modal").open) showProfileStatus("login-status", "Escribe tu correo y pulsa ¿Olvidaste tu contraseña?");
+});
+
+async function finishAuthCallback({ code, flowId, recovery, failed }) {
+  if (recovery) {
+    showPasswordLink("Verificando el enlace de recuperación…", { retry: false });
+    $("close-password-reset").disabled = true;
+  }
+  try {
+    if (failed || !code) throw new Error("Enlace inválido o vencido.");
+    const { user, redirectType } = await transferAuth.exchangeCallback(code, flowId);
+    if (!user || (recovery && redirectType !== "recovery")) throw new Error("Sesión de recuperación no disponible.");
+    if (redirectType === "recovery") setPasswordRecovery(user);
+    else enterAccount(user);
+  } catch {
+    const message = "El enlace venció o se abrió en otro navegador. Solicita otro y ábrelo en el mismo navegador donde lo pediste.";
+    if (recovery) showPasswordLink(message, { error: true });
+    else showProfileStatus("access-status", "No pudimos verificar este enlace. Solicita otro o vuelve a iniciar sesión.", true);
+  } finally {
+    $("close-password-reset").disabled = false;
+  }
+}
+
 function startApp() {
   if (appStarted) return;
   appStarted = true;
   $("startup-status").hidden = true;
+  $("sample-payment-notice").hidden = !samplePaymentMode;
   $("app-header").inert = false;
   $("auth-gate").inert = false;
   $("app-header").hidden = false;
@@ -3722,11 +3641,20 @@ function startApp() {
   const type = pageParams.get("type");
   if (directId === null) authMailAction = pendingAuthLink(hash, type);
   const authLink = directId === null && validAuthLink(hash, type);
-  if (authLink) {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("token_hash");
-    url.searchParams.delete("type");
-    history.replaceState(null, "", url);
+  const location = new URL(window.location.href);
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const recovery = pageParams.get("auth") === "recovery" || type === "recovery" || fragment.get("type") === "recovery";
+  const failed = pageParams.has("error") || pageParams.has("error_code") ||
+    fragment.has("error") || fragment.has("error_code") || fragment.has("access_token");
+  const code = pageParams.get("code");
+  const flowId = pageParams.get("sb_flow_id");
+  const callback = directId === null && !authMailAction && (code !== null || recovery || failed);
+  if (authLink || callback) {
+    for (const key of ["token_hash", "type", "auth", "code", "sb_flow_id", "error", "error_code", "error_description"]) {
+      location.searchParams.delete(key);
+    }
+    if (callback && failed) location.hash = "";
+    history.replaceState(null, "", location);
   }
   startAnalytics();
   window.addEventListener("hashchange", () => {
@@ -3737,18 +3665,22 @@ function startApp() {
   if (directId !== null) openTracking(directId.trim().toUpperCase(), null, trackingTokenFromLocation());
   else {
     wizard.hidden = false;
-    if (!authMailAction && (restoreWizardDraft() || guestWasSelected())) {
+    if (!authMailAction && !callback && (restoreWizardDraft() || guestWasSelected())) {
       void getSiteSettings();
       showSavedTracking();
       trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
     } else {
       showAccess(false);
       const confirm = $("confirm-account-email");
-      confirm.hidden = !authMailAction || transferAuth.status() !== "ready";
-      if (authMailAction?.type === "recovery") confirm.textContent = "Continuar para cambiar mi contraseña";
+      const canVerify = transferAuth.status() === "ready";
+      const recoveryMail = authMailAction?.type === "recovery";
+      confirm.hidden = !authMailAction || !canVerify || recoveryMail;
+      if (recoveryMail) showPasswordLink("Verifica el enlace para elegir una nueva contraseña.", { verify: canVerify });
     }
   }
   syncAccountControls();
-  void initCustomerAuth();
+  if (callback) {
+    void finishAuthCallback({ code, flowId, recovery, failed }).then(initCustomerAuth);
+  } else void initCustomerAuth();
   void suggestPhonePrefix();
 }

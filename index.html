@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.10.1">
-  <script defer src="auth.js?v=2026.12.10.1"></script>
-  <script defer src="app.js?v=2026.12.10.1"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.10.3">
+  <script defer src="auth.js?v=2026.12.10.3"></script>
+  <script defer src="app.js?v=2026.12.10.3"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -67,6 +67,7 @@
         </div>
       </section>
       <p id="startup-status" class="profile-status startup-status" role="status" hidden>Conectando…</p>
+      <p id="sample-payment-notice" class="glass-toast wizard-message" role="status" hidden>Prueba de cuentas de pago. Usa USD y Transferencia bancaria. No realices pagos.</p>
       <form id="wizard" class="wizard" novalidate hidden>
         <div class="wizard-content">
           <nav aria-label="Progreso de la solicitud" class="wizard-nav">
@@ -197,15 +198,6 @@
                 </select>
               </span>
             </label>
-            <details id="paste-recipient" class="card glass-surface bulk-paste">
-              <summary>Pegar varios datos del destinatario</summary>
-              <p id="paste-recipient-help">Selecciona primero el país de destino en el paso 2. Pega una línea por dato: Nombre, Documento, Banco, Tipo de cuenta, Cuenta y Correo. La cuenta y el banco deben revisarse antes de registrar.</p>
-              <label class="field" for="paste-recipient-text">Datos del destinatario</label>
-              <textarea id="paste-recipient-text" class="glass-input" rows="6" maxlength="3000" aria-describedby="paste-recipient-help" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nombre: María Pérez&#10;Documento: V-12345678&#10;Banco: 0115 Banco Exterior&#10;Tipo de cuenta: Transferencia bancaria&#10;Cuenta: 01150000000000000001"></textarea>
-              <button id="paste-recipient-apply" class="button btn-glass-secondary" type="button">Revisar datos pegados</button>
-              <div id="paste-recipient-preview" class="field-stack" hidden></div>
-              <p id="paste-recipient-status" class="profile-status" role="status"></p>
-            </details>
             <div class="card glass-surface rounded-2xl field-stack">
               <label class="field">Nombre completo o razón social del titular
                 <input id="recipient-name" class="glass-input text-base min-h-[48px]" type="text" autocomplete="section-destinatario name" maxlength="120" required>
@@ -321,7 +313,11 @@
           <h2 id="reset-password-title">Nueva contraseña</h2>
           <button class="button glass-close btn-glass-secondary" type="button" id="close-password-reset" aria-label="Cancelar recuperación">×</button>
         </div>
-        <form id="reset-password-form" class="field-stack" method="dialog">
+        <div id="reset-password-actions" class="field-stack" hidden>
+          <button id="verify-password-link" class="button btn-amber-glow" type="button" hidden>Verificar enlace</button>
+          <button id="retry-password-link" class="button btn-glass-secondary" type="button" hidden>Solicitar un enlace nuevo</button>
+        </div>
+        <form id="reset-password-form" class="field-stack" method="dialog" hidden>
           <label class="field">Nueva contraseña <input id="reset-password" type="password" class="glass-input" autocomplete="new-password" minlength="6" maxlength="128" required></label>
           <label class="field">Repite la contraseña <input id="reset-password-repeat" type="password" class="glass-input" autocomplete="new-password" minlength="6" maxlength="128" required></label>
           <button id="reset-password-submit" class="button btn-amber-glow" type="submit">Guardar contraseña</button>
@@ -600,7 +596,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.12.10.1</footer>
+    <footer class="site-version">Versión web 2026.12.10.3</footer>
   </div>
 </body>
 </html>

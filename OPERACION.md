@@ -4,7 +4,7 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.03.1** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.10.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
 
 ### Cuando haya cambios de API
 
@@ -17,7 +17,7 @@ La web de esta versión muestra **Versión web 2026.12.03.1** en el pie. Para re
 ## Activa las notificaciones automáticas de WhatsApp con n8n
 
 1. En **Base de Datos Transferencias → Extensiones → Apps Script → Configuración del proyecto → Propiedades del script**, agrega `N8N_WEBHOOK_URL` con `https://n8n.18-191-15-189.sslip.io/webhook/transferencias-solicitud` (sin `/` al final). Agrega `N8N_WEBHOOK_SECRET` con el mismo secreto que valida el flujo de n8n. Guarda las dos propiedades. No escribas el secreto en `Code.gs`, `app.js`, GitHub ni Cloudflare Pages: este envío ocurre exclusivamente en Apps Script. La URL pública del editor de n8n puede responder correctamente y, aun así, el webhook de producción no estar publicado; comprueba el flujo en **Executions**.
-2. Pega el [Code.gs](Code.gs) actualizado en Apps Script y guarda. Ejecuta **instalarTriggers** una vez. En el panel **Activadores** confirma que existe `procesarNotificacionesWhatsapp` con activador de tiempo cada minuto. Autoriza el acceso externo si Google lo solicita. Publica una **Nueva versión** de la implementación web existente y comprueba `/exec?health=1` con `version: "2026.12.10.1"`.
+2. Pega el [Code.gs](Code.gs) actualizado en Apps Script y guarda. Ejecuta **instalarTriggers** una vez. En el panel **Activadores** confirma que existe `procesarNotificacionesWhatsapp` con activador de tiempo cada minuto. Autoriza el acceso externo si Google lo solicita. Publica una **Nueva versión** de la implementación web existente y comprueba `/exec?health=1` con `version: "2026.12.10.2"`.
    Antes de crear otra solicitud, selecciona **diagnosticarWhatsApp** en el menú de funciones del editor y pulsa **Ejecutar**. En **Registro de ejecución** deben figurar `urlConfigurada`, `urlValida`, `urlCoincideConLaActual`, `secretoConfigurado`, `activadorInstalado` y `listoParaEnviar` en `true`. No se muestra el secreto. Si `urlPareceCopiadaComoEnlace` está en `true`, pega solo la URL en texto plano, sin corchetes ni paréntesis. Si `urlCoincideConLaActual` es `false`, revisa que la ruta completa termine en `/webhook/transferencias-solicitud`. Si `secretoConfigurado` es `false` pese a verse en pantalla, confirma que abriste Apps Script desde **esta misma planilla** y que guardaste las propiedades.
 3. Desde la web de Cloudflare crea **una solicitud de prueba con un WhatsApp que controles**. Confirma que la nueva fila aparezca en **Solicitudes** y que el cliente pase a seguimiento. El activador enviará a n8n el evento `SOLICITUD_CREADA`, el WhatsApp del cliente con prefijo internacional sin `+`, el número fijo del operador `584147735640`, los montos y la cuenta asignada. Si no hay cuenta, `cuentaPago` será un texto vacío. El enlace de seguimiento usa `?id=TRF-...#comprobante=...`, que es la ruta privada que acepta esta web; `/seguimiento/TRF-...` no está implementada.
 4. Revisa **Apps Script → Ejecuciones → procesarNotificacionesWhatsapp**. `N8N_WEBHOOK_ACCEPTED` significa que el webhook devolvió HTTP 2xx; comprueba en **n8n → Executions** que sus nodos enviaron los dos mensajes y en ambos teléfonos que llegaron. Una respuesta 2xx por sí sola no confirma la entrega de WhatsApp. El Webhook de n8n debe responder pronto, antes de las pausas y envíos de WhatsApp. Para rechazar un secreto incorrecto usa preferentemente **Header Auth** en el nodo Webhook; si validas el secreto o el evento con un nodo `IF`, conecta la rama rechazada a **Respond to Webhook** con un código distinto de 2xx. Si devuelve 200 en esa rama, Apps Script no puede distinguir el rechazo. [Webhook y autenticación de n8n](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/) · [Respond to Webhook](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.respondtowebhook/)
@@ -31,9 +31,53 @@ El flujo de n8n debe evitar duplicados por `id`: si una respuesta se pierde desp
 
 Los correos y enlaces manuales nuevos salen con aviso de prueba hasta la fecha de lanzamiento. Cuando las cuentas estén verificadas y el flujo haya pasado QA, configura la propiedad del script `TRANSFERENCIAS_OFFICIAL_FROM_UTC` con la fecha acordada en formato UTC `AAAA-MM-DDTHH:mm:ssZ`. A partir de esa fecha se usan las plantillas oficiales de Apps Script y el activador omite los avisos pendientes de solicitudes anteriores a ese corte. Los mensajes y enlaces ya generados conservan su texto.
 
-**WhatsApp automático.** En el nodo **3. Armar Mensajes WhatsApp** del flujo publicado, actualiza solo `mensaje_cliente` y `mensaje_operador` con las expresiones del [workflow local](transferencias-bot/n8n-whatsapp-workflow.json) cuando llegue el corte. Conserva los nodos de autenticación, los destinos y las credenciales del flujo alojado. El mensaje al cliente toma el total, el importe de destino y los datos de `operacion.cuentaPago`. Esa cuenta es la misma copia guardada al registrar la orden y mostrada en el seguimiento. Si no se asignó una cuenta, el mensaje pide confirmar las instrucciones con el operador antes de transferir.
+**WhatsApp automático.** En el nodo **3. Armar Mensajes WhatsApp** del flujo publicado, actualiza solo `mensaje_cliente` y `mensaje_operador` con los bloques de esta guía cuando llegue el corte. Conserva los nodos de autenticación, los destinos y las credenciales del flujo alojado. El mensaje al cliente toma el total, el importe de destino y los datos de `operacion.cuentaPago`. Esa cuenta es la misma copia guardada al registrar la orden y mostrada en el seguimiento. Si no se asignó una cuenta, el mensaje pide confirmar las instrucciones con el operador antes de transferir.
 
 **Voucher de cierre.** Con AH cargada al cerrar, el aviso puede llevar un botón al seguimiento privado para descargar el PDF. Si el monto se carga después, el aviso de disponibilidad se envía al remitente. El enlace dura 24 horas. Cuando se usa copia al destinatario, el correo compartido lleva la ruta de recuperación y el remitente recibe el enlace privado aparte.
+
+### Actualiza los textos en el flujo de n8n
+
+1. Abre el flujo publicado para `transferencias-solicitud` y edita **3. Armar Mensajes WhatsApp**.
+2. En **Expression**, cambia `mensaje_cliente` y `mensaje_operador` por los bloques de abajo. Si el editor ya muestra el envoltorio `{{ ... }}`, pega solo la expresión interior. Los destinos, el webhook y sus credenciales se conservan.
+3. Pulsa **Publish** cuando estén verificados los datos de cobro y se haya coordinado el corte oficial. Confirma la ejecución en **Executions** después de una solicitud nueva de prueba que controles.
+
+**`mensaje_cliente`**
+
+```js
+{{ (() => {
+  const { id, cliente, operacion } = $json.body;
+  const nombre = String(cliente.nombre || '').trim().split(/\s+/)[0] || 'cliente';
+  const cuenta = String(operacion.cuentaPago || '').trim();
+  return [
+    'Hola ' + nombre + '. Recibimos tu solicitud en Transferencias Express.',
+    'Código: ' + id,
+    'Total a pagar: ' + operacion.totalDepositar,
+    'El destinatario recibe: ' + operacion.montoRecibe,
+    ...(operacion.totalDepositar !== operacion.montoEnvio ? ['Incluye el cargo por servicio de transferencia.'] : []),
+    '',
+    cuenta ? 'Datos para realizar tu pago:\n' + cuenta : 'Confirma los datos de pago con nuestro operador antes de transferir.',
+    '',
+    'Consulta tu solicitud y sube el comprobante en tu enlace privado:',
+    operacion.trackingUrl
+  ].join('\n');
+})() }}
+```
+
+**`mensaje_operador`**
+
+```js
+{{ (() => {
+  const { id, cliente, operacion } = $json.body;
+  return [
+    'Transferencias Express · Nueva solicitud ' + id,
+    'Cliente: ' + cliente.nombre + ' (+' + String(cliente.whatsapp || '').replace(/\D/g, '') + ')',
+    'Total a pagar: ' + operacion.totalDepositar,
+    'El destinatario recibe: ' + operacion.montoRecibe,
+    '',
+    operacion.cuentaPago || 'Sin cuenta automática. Coordinar con el cliente antes del pago.'
+  ].join('\n');
+})() }}
+```
 
 ### Comprueba que n8n usa la solicitud real
 
@@ -98,15 +142,34 @@ La lista desplegable de nombres de operadores debe aparecer **solo en AA**. AB�
 4. Actualiza el enlace privado de seguimiento y verifica que muestre la etapa seleccionada. El voucher de dos páginas aparece cuando la solicitud está en estado 3 y AH contiene un importe válido. Si AH se completa después, se actualiza el enlace manual de la columna E y se avisa una vez al remitente de que puede descargar el voucher.
 5. Si la edición de C no se conserva, revisa la validación o protección de la celda y **Apps Script → Ejecuciones → onEditInstallable**. El activador actualizado ya no revierte el estado por faltar AH o por no haber seleccionado antes el estado 2.
 
-## Pega varios datos del destinatario
+## Prueba las cuentas USD con Ángel
 
-En el paso 2, confirma el país de destino. En el paso 3, abre **Pegar varios datos del destinatario** y pega una línea por campo. Pulsa **Revisar datos pegados**, coteja lo detectado y después pulsa **Aplicar datos al formulario**. Si se reconoce un banco de otro país, corrige el banco o modifica el destino expresamente en el paso 2. Este pegado ocurre en el navegador. La orden se registra al confirmar el formulario.
+En **Pruebas_Solicitudes → filas 8 a 10**, la columna **Q · Vista previa** muestra tres ejecuciones DEMO que pasaron. Puedes abrirlas directamente desde estas direcciones:
 
-## Verifica las cuentas USD para pagar
+- [99,99 USD · DEMO-USD-BAJO](https://transferenciaswebmobile.pages.dev/?preview=cuenta-pago&prueba=PRB-C0E19FE48324&origen=USD&destino=VES&entorno=DEMO&res=ASIGNADA&medio=banco&estado=OK&envia=99.99&recibe=999.9&usd=99.99&esperado=DEMO-USD-BAJO&regla=DEMO-USD-BAJO&base=USD_EQUIV&min=0&prioridad=10&max=99.99)
+- [100 USD · DEMO-USD-ALTO](https://transferenciaswebmobile.pages.dev/?preview=cuenta-pago&prueba=PRB-558EA8587947&origen=USD&destino=VES&entorno=DEMO&res=ASIGNADA&medio=banco&estado=OK&envia=100&recibe=1000&usd=100&esperado=DEMO-USD-ALTO&regla=DEMO-USD-ALTO&base=USD_EQUIV&min=100&prioridad=10)
+- [100,01 USD · DEMO-USD-ALTO](https://transferenciaswebmobile.pages.dev/?preview=cuenta-pago&prueba=PRB-BD2543EAE16C&origen=USD&destino=VES&entorno=DEMO&res=ASIGNADA&medio=banco&estado=OK&envia=100.01&recibe=1000.1&usd=100.01&esperado=DEMO-USD-ALTO&regla=DEMO-USD-ALTO&base=USD_EQUIV&min=100&prioridad=10)
 
-1. En **Cuentas_Pago**, completa los datos verificados de cobro y activa las reglas apropiadas. Para los tramos USD, usa `USD` como moneda de origen y evalúa el **total a pagar**. El tramo inferior puede terminar en `99.99` y el superior empezar en `100`. Una regla sin medio explícito solo cubre **Transferencia bancaria**. Si se ofrece Zelle, crea su regla con `Zelle` en la columna P y después actívalo en **Configuracion**.
-2. En Apps Script, ejecuta `diagnosticarCuentasPagoUSD`. El registro muestra si se asigna una cuenta para 99,99, 100, 100,01 y 200 USD por medio de pago, sin imprimir datos bancarios.
-3. Si una orden anterior en USD está sin cuenta y Ángel confirma que el cliente aún no tiene instrucciones ni ha efectuado el pago, selecciona una celda de esa fila en **Solicitudes** y ejecuta `asignarCuentaPagoUsdAFilaActiva`. Actualiza el seguimiento para comprobar la cuenta. Este paso conserva los importes de la orden y no vuelve a enviar WhatsApp.
+Las vistas muestran cuentas ficticias e importes ilustrativos. Las reglas DEMO se encuentran en **Cuentas_Pago_Pruebas**. Si las pestañas están ocultas, puedes abrir **Ver → Hojas ocultas**. Para repetir, marca la columna B de las filas elegidas y usa **Pruebas Express → Ejecutar filas marcadas**. El resultado se guarda en la planilla de QA y la columna Q vuelve a abrir la pantalla.
+
+### Prueba por el formulario con las cuentas de muestra de la hoja
+
+Abre [Prueba de cuentas de pago](https://transferenciaswebmobile.pages.dev/?prueba_pago=1) después de publicar la web `2026.12.10.3` y Apps Script `2026.12.10.2`. Ingresa un teléfono que controles, selecciona USD y Transferencia bancaria y confirma el formulario. La solicitud lleva una marca de PRUEBA en la planilla, el seguimiento y el bloque de cuenta de WhatsApp. Usa la pantalla para verificar la asignación y evita realizar pagos. En este ensayo se desactivan los comprobantes y el cierre operativo.
+
+El tramo se calcula según el **total a pagar**, con el cargo vigente si corresponde. Prueba un total inferior a 100 USD y otro de 100 USD o más. `CTA-01` cubre 0 a 99,99 USD y `CTA-02` empieza en 100 USD. Por ejemplo, con un cargo del 13 %, enviar 80 USD da un total de 90,40 USD y enviar 100 USD da un total de 113,00 USD. En el registro de `diagnosticarCuentasPagoUSD`, busca `reglaMuestra: "CTA-01"` para 99,99 USD y `reglaMuestra: "CTA-02"` para 100 USD, en el medio **Transferencia bancaria**. El formulario de ensayo usa las dos filas de ejemplo.
+
+### Carga y verifica las cuentas operativas
+
+1. En **Cuentas_Pago**, reemplaza los datos de muestra de las filas **2 y 3** por los datos de cobro verificados. Para cobros en USD, usa `USD` en D, `USD_EQUIV` en E, 0–99.99 en F/G para el tramo bajo y 100 con G vacía para el tramo alto. Revisa Banco, titular, número o llave y documento. Activa las filas verificadas con `SI` en B. Para Zelle, la regla debe indicar `Zelle` en P, y el medio debe estar habilitado en **Configuracion**.
+2. Abre **Extensiones → Apps Script**, elige `diagnosticarCuentasPagoUSD` junto al botón **Ejecutar** y pulsa **Ejecutar**. En **Registro de ejecución** busca `cuentaAsignada: true` para 99,99, 100, 100,01 y 200 USD, según el medio. Son importes totales a pagar.
+3. Para una orden anterior en USD sin cuenta, Ángel debe confirmar primero que el cliente aún no ha pagado ni recibido instrucciones. Selecciona una celda de esa fila y ejecuta `asignarCuentaPagoUsdAFilaActiva`. Actualiza el seguimiento. El procedimiento conserva los importes registrados y los avisos ya enviados.
+
+### Actualiza Apps Script
+
+1. En la planilla, abre **Extensiones → Apps Script → Editor → Code.gs**. Reemplaza su contenido con el [Code.gs del proyecto](Code.gs) y guarda. Deja los demás archivos, las propiedades y los activadores existentes en sus lugares.
+2. Escoge `diagnosticarCuentasPagoUSD` en el desplegable de funciones para probar el editor. Si no aparece, comprueba que guardaste el nuevo archivo y que la primera constante indica `2026.12.10.2`.
+3. Pulsa **Implementar → Administrar implementaciones → aplicación web existente → Editar → Nueva versión → Implementar**. Así la URL pública sigue siendo la misma.
+4. Abre la URL `/exec?health=1`. Debe indicar `version: "2026.12.10.2"` y `ok: true`.
 
 ## Lee y atiende los incidentes
 

@@ -7,6 +7,38 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf
 const backend = read("Code.gs");
 const frontend = read("app.js");
 const auth = read("auth.js");
+// El correo puede abrirse en otra pestaña del mismo navegador.
+{
+  const createStorage = () => {
+    const values = new Map();
+    return {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key)
+    };
+  };
+  const localStorage = createStorage();
+  const adapter = auth.slice(auth.indexOf("  const RECOVERY_PKCE_KEY"), auth.indexOf("  async function connect()"));
+  const makeTab = () => vm.runInNewContext(adapter + "\ntabStorage()", {
+    localStorage, window: { sessionStorage: createStorage() }
+  });
+  const first = makeTab();
+  const second = makeTab();
+  const verifierKey = "sb-test-code-verifier";
+  const flowKey = "sb-test-flow-0123456789abcdef0123456789abcdef-code-verifier";
+  const recoveryVerifier = JSON.stringify("verifier-qa/recovery");
+  first.setItem("sb-test-auth-token", JSON.stringify("test-session"));
+  first.setItem(verifierKey, JSON.stringify("oauth-verifier"));
+  assert.equal(second.getItem(verifierKey), null);
+  first.setItem(flowKey, recoveryVerifier);
+  first.setItem(verifierKey, recoveryVerifier);
+  assert.equal(second.getItem(flowKey), recoveryVerifier);
+  assert.equal(second.getItem(verifierKey), recoveryVerifier);
+  assert.equal(second.getItem("sb-test-auth-token"), null);
+  second.removeItem(flowKey);
+  assert.equal(second.getItem(verifierKey), null);
+}
+
 const schema = read("supabase_schema.sql");
 const html = read("index.html");
 const apiRelease = backend.match(/const API_RELEASE = "([^"]+)"/)?.[1];
@@ -116,6 +148,19 @@ new vm.Script(backend + `
     assert.equal(match.account.id, total < 100 ? "BAJO" : "ALTO");
     assert.equal(selectPaymentAccount_(makeSheet(ruleRows), "USD", total, total, "Zelle"), null);
   }
+  const sampleSheet = makeSheet([ruleRows[0], ...PAYMENT_ACCOUNT_EXAMPLES.map((row, index) => [
+    row[0], index < 2 ? "SI" : "NO", ...row.slice(2), ""
+  ])]);
+  for (const [total, expected] of [[0, "CTA-01"], [99.99, "CTA-01"], [100, "CTA-02"], [100.01, "CTA-02"], [200, "CTA-02"]]) {
+    assert.equal(selectPaymentAccount_(sampleSheet, "USD", total, total, DEFAULT_PAYMENT_METHOD), null);
+    const { account } = selectPaymentAccount_(sampleSheet, "USD", total, total, DEFAULT_PAYMENT_METHOD, "muestra");
+    assert.equal(account.id, expected);
+    assert.match(account.alias, /^PRUEBA/);
+    assert.match(account.instructions, /No realices pagos/);
+    assert.equal(account.email, "");
+  }
+  assert.equal(selectPaymentAccount_(sampleSheet, "USD", 100, 100, "Zelle", "muestra"), null);
+  assert.equal(selectPaymentAccount_(makeSheet(ruleRows), "USD", 100, 100, DEFAULT_PAYMENT_METHOD, "muestra"), null);
   sheets.set(CONFIG.PAYMENT_ACCOUNTS_SHEET_NAME, makeSheet(ruleRows));
   sheets.set(QA_ACCOUNTS_SHEET_NAME, makeSheet([ruleRows[0],
     ["DEMO-ZELLE", "SI", 1, "USD", "USD_EQUIV", 0, "", "Zelle", "Banco", "", "FICTICIO-Z", "Titular", "", "", "", "Zelle"]
@@ -489,7 +534,7 @@ new vm.Script(backend + `
   const digestSheet = {
     getParent: () => ({ ...book, getUrl: () => "https://docs.google.com/spreadsheets/d/qa/edit" }),
     getLastRow: () => 4, getSheetId: () => 42,
-    getRange: (_, column) => ({ getValues: () => column === COLUMN.ID ? digestRows : [[""], ["archivo"], [""]] })
+    getRange: (_, column) => ({ getValues: () => column === COLUMN.ID ? digestRows : [["", ""], ["", "archivo"], ["", ""]] })
   };
   getSheet_ = () => digestSheet;
   enviarResumenOperativo();
@@ -586,6 +631,16 @@ new vm.Script(backend + `
   assert.equal(webhookPayload.operacion.trackingUrl,
     "https://transferenciaswebmobile.pages.dev/?id=" + webhookId + "#comprobante=" + token);
   assert.equal(buildN8nNotification_(webhookOrder, { whatsappNotification: { token } }).operacion.cuentaPago, "");
+
+  const sampleAccount = selectPaymentAccount_(sampleSheet, "USD", 100, 100, DEFAULT_PAYMENT_METHOD, "muestra").account;
+  const sampleNote = { ...webhookNote, samplePayment: true, depositAccount: sampleAccount };
+  assert.equal(publicOrder_(webhookOrder, sampleNote, true).pruebaPago, true);
+  const sampleMessage = buildN8nNotification_(webhookOrder, sampleNote).operacion.cuentaPago;
+  assert.ok(sampleMessage.startsWith(SAMPLE_PAYMENT_WARNING));
+  assert.ok(sampleMessage.includes("ID de regla: CTA-02"));
+  assert.ok(sampleMessage.includes(sampleAccount.accountNumber));
+  assert.equal(voucherReady_({ ...webhookOrder, status: STATUSES[2], finalAmount: 100 },
+    { ...sampleNote, completedAt: new Date().toISOString() }), false);
 
   const webhookCalls = [];
   let webhookStatus = 200;
