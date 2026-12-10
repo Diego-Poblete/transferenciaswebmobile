@@ -410,6 +410,10 @@ new vm.Script(backend + `
   assert.equal(mail.length, 1);
   assert.equal(mail[0][0], order.senderEmail);
   assert.ok(mail[0][2].includes("#comprobante=" + token) && !mail[0][3].cc);
+  assert.ok(mail[0][1].includes("Recibimos tu solicitud"));
+  assert.ok(mail[0][2].includes("Hola, Remitente."));
+  assert.ok(mail[0][2].includes("Total a pagar"));
+  assert.ok(mail[0][2].includes("El destinatario recibe"));
   mail.length = 0;
   const operatorSheet = {
     getParent: () => ({ ...book, getUrl: () => "https://docs.google.com/spreadsheets/d/qa/edit" }),

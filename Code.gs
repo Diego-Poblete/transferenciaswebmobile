@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.12.10.2";
+const API_RELEASE = "2026.12.10.3";
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -2056,7 +2056,7 @@ function sendPendingEmails_(sheet, index, order, note) {
   if (ready && note.clientCompleted) {
     sendOnce_(sheet, index, note, "clientVoucherReady", () => {
       sendEmail_(order.senderEmail, "Voucher disponible · " + order.id, "Voucher disponible",
-        "Abre tu seguimiento privado para descargar el voucher de transferencia. Este enlace dura 24 horas.", [],
+        "Ya puedes descargar el comprobante de tu transferencia. El enlace privado está disponible por 24 horas.", [],
         { label: "Descargar voucher", url: completedTrackingUrl_(sheet, index, order, note), color: "#4338ca" });
     });
   }
@@ -2083,7 +2083,7 @@ function sendOnce_(sheet, index, note, key, send, errorCode = "MAIL_ERROR", scre
 
 function sendInitialTracking_(sheet, index, order, note, token) {
   if (note.samplePayment) return;
-  sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token),
+  sendOnce_(sheet, index, note, "initialTrackingSent", () => emailTrackingAccess_(order.id, order.senderEmail, token, false, order),
     "MAIL_CLIENT_INITIAL_ERROR", "revision");
 }
 
@@ -2104,12 +2104,11 @@ function sendOperatorRegistration_(sheet, index, order, note) {
   }
   sendOnce_(sheet, index, note, "operatorRegistrationSent", () => {
     const [confirmLink] = whatsAppLinks_(order);
-    const subject = `Nueva solicitud ${order.id} - ${money_(order.originAmount, order.originCurrency)} a ${order.destinationCountry}`;
+    const subject = `Nueva solicitud ${order.id} · ${money_(order.totalDue, order.originCurrency)} a ${order.destinationCountry}`;
     const rows = [
       ["Solicitud", order.id],
       ["Remitente", order.senderName],
-      ["Envía", money_(order.originAmount, order.originCurrency)],
-      ["Total a depositar", money_(order.totalDue, order.originCurrency)],
+      ["Total a pagar", money_(order.totalDue, order.originCurrency)],
       ["Recibe", money_(order.destinationAmount, order.destinationCurrency)],
       ["Cuenta mostrada al cliente", note.depositAccount?.alias || "Coordinar por WhatsApp"],
       ["Fila en Solicitudes", `${sheet.getParent().getUrl()}#gid=${sheet.getSheetId()}&range=A${index}`]
@@ -2121,18 +2120,27 @@ function sendOperatorRegistration_(sheet, index, order, note) {
   }, "MAIL_OPERATOR_ERROR", "revision");
 }
 
-function emailTrackingAccess_(id, email, token, recovered = false) {
-  const title = recovered ? "Nuevo enlace privado de seguimiento" : "Solicitud registrada";
+function emailTrackingAccess_(id, email, token, recovered = false, order = null) {
+  const title = recovered ? "Nuevo enlace privado de seguimiento" : "Recibimos tu solicitud";
+  const name = String(order?.senderName ?? "").trim().split(/\s+/)[0];
+  const greeting = name ? `Hola, ${name}. ` : "";
   const intro = recovered
     ? "Usa este enlace para abrir tu solicitud. Está disponible por 24 horas. Si tú no lo pediste, puedes ignorar este correo."
-    : "Guarda este enlace para consultar tu solicitud, enviar el comprobante y descargar el voucher cuando esté listo.";
-  sendEmail_(email, `${title} · ${id}`, title, intro, [],
+    : greeting + "Tu solicitud quedó registrada. Abre tu seguimiento privado para consultar los datos de pago y subir tu comprobante. Si aún no hay una cuenta asignada, contacta al operador antes de pagar.";
+  const sections = order ? [["Resumen de tu solicitud", [
+    ["Código", id],
+    ["Total a pagar", money_(order.totalDue, order.originCurrency)],
+    ["El destinatario recibe", money_(order.destinationAmount, order.destinationCurrency)],
+    ...(order.commissionPercent > 0 ? [["Cargo por servicio", "Incluido en el total a pagar."]] : [])
+  ]]] : [];
+  sendEmail_(email, `${title} · ${id}`, title, intro, sections,
     { label: "Abrir seguimiento privado", url: trackingUrl_(id, token), color: "#4338ca" });
 }
 
 function emailClientCompleted_(order, copyRecipient, voucherUrl = "") {
-  const subject = `¡Tu transferencia ${order.id} ya está lista! ✅`;
-  const intro = `¡Hola ${order.senderName}! El dinero ya fue enviado a la cuenta de destino. ` +
+  const subject = `Transferencia completada · ${order.id}`;
+  const name = String(order.senderName ?? "").trim().split(/\s+/)[0];
+  const intro = (name ? `Hola, ${name}. ` : "") + "El dinero ya fue enviado a la cuenta de destino. " +
     (validFinalAmount_(order)
       ? "El remitente puede descargar el voucher con su enlace privado."
       : "El voucher quedará disponible en el enlace privado cuando se registre el monto final transferido.");

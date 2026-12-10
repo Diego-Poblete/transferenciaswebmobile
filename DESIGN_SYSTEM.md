@@ -72,6 +72,8 @@ Durante la comprobación inicial, la portada pública muestra sus botones y un m
 
 El menú de cuenta coloca **Mis datos**, **Destinatarios** y **Mis envíos** en una barra accesible con controles táctiles y navegación por flechas. Usa tarjetas `.card.glass-surface` para cada destinatario y envío. El selector de agenda conserva los desplegables de banco y el diseño del formulario de destino.
 
+Con sesión iniciada, el indicador del formulario muestra **Transferencia** y **Destinatario**. La acción **Revisar mis datos personales** abre la edición del remitente con foco en su encabezado. Debajo de los datos de pago se reutilizan las tarjetas de **Mis envíos** para mostrar las cinco solicitudes más recientes.
+
 El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
 
 La revisión de la solicitud usa un diálogo nativo `.glass-modal`, listas semánticas para los datos y acciones **Editar** con nombre accesible para cada sección. Al editar, devuelve el foco al encabezado del paso correspondiente.

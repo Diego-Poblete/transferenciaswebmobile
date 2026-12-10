@@ -4,20 +4,24 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.10.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.10.4** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+
+### Cambia las cuentas de pago y la comisión
+
+Edita las reglas de **Cuentas_Pago** y la fila **COMISION** de **Configuracion** directamente en Google Sheets. Los cambios se aplican a las solicitudes nuevas sin volver a publicar ni ejecutar activadores. Las solicitudes registradas conservan la cuenta y la comisión de su orden original. El porcentaje aplicado se guarda en **Solicitudes → AE · Comisión %**. Conserva los encabezados y revisa el total de una nueva cotización tras cambiar el porcentaje.
 
 ### Cuando haya cambios de API
 
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
-4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.12.03.3"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`. El valor `pilotActive` indica si está activado el piloto.
+4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.12.10.3"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`. El valor `pilotActive` indica si está activado el piloto.
 5. Ejecuta las filas de prueba después de activar la API. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Activa las notificaciones automáticas de WhatsApp con n8n
 
 1. En **Base de Datos Transferencias → Extensiones → Apps Script → Configuración del proyecto → Propiedades del script**, agrega `N8N_WEBHOOK_URL` con `https://n8n.18-191-15-189.sslip.io/webhook/transferencias-solicitud` (sin `/` al final). Agrega `N8N_WEBHOOK_SECRET` con el mismo secreto que valida el flujo de n8n. Guarda las dos propiedades. No escribas el secreto en `Code.gs`, `app.js`, GitHub ni Cloudflare Pages: este envío ocurre exclusivamente en Apps Script. La URL pública del editor de n8n puede responder correctamente y, aun así, el webhook de producción no estar publicado; comprueba el flujo en **Executions**.
-2. Pega el [Code.gs](Code.gs) actualizado en Apps Script y guarda. Ejecuta **instalarTriggers** una vez. En el panel **Activadores** confirma que existe `procesarNotificacionesWhatsapp` con activador de tiempo cada minuto. Autoriza el acceso externo si Google lo solicita. Publica una **Nueva versión** de la implementación web existente y comprueba `/exec?health=1` con `version: "2026.12.10.2"`.
+2. Pega el [Code.gs](Code.gs) actualizado en Apps Script y guarda. Ejecuta **instalarTriggers** una vez. En el panel **Activadores** confirma que existe `procesarNotificacionesWhatsapp` con activador de tiempo cada minuto. Autoriza el acceso externo si Google lo solicita. Publica una **Nueva versión** de la implementación web existente y comprueba `/exec?health=1` con `version: "2026.12.10.3"`.
    Antes de crear otra solicitud, selecciona **diagnosticarWhatsApp** en el menú de funciones del editor y pulsa **Ejecutar**. En **Registro de ejecución** deben figurar `urlConfigurada`, `urlValida`, `urlCoincideConLaActual`, `secretoConfigurado`, `activadorInstalado` y `listoParaEnviar` en `true`. No se muestra el secreto. Si `urlPareceCopiadaComoEnlace` está en `true`, pega solo la URL en texto plano, sin corchetes ni paréntesis. Si `urlCoincideConLaActual` es `false`, revisa que la ruta completa termine en `/webhook/transferencias-solicitud`. Si `secretoConfigurado` es `false` pese a verse en pantalla, confirma que abriste Apps Script desde **esta misma planilla** y que guardaste las propiedades.
 3. Desde la web de Cloudflare crea **una solicitud de prueba con un WhatsApp que controles**. Confirma que la nueva fila aparezca en **Solicitudes** y que el cliente pase a seguimiento. El activador enviará a n8n el evento `SOLICITUD_CREADA`, el WhatsApp del cliente con prefijo internacional sin `+`, el número fijo del operador `584147735640`, los montos y la cuenta asignada. Si no hay cuenta, `cuentaPago` será un texto vacío. El enlace de seguimiento usa `?id=TRF-...#comprobante=...`, que es la ruta privada que acepta esta web; `/seguimiento/TRF-...` no está implementada.
 4. Revisa **Apps Script → Ejecuciones → procesarNotificacionesWhatsapp**. `N8N_WEBHOOK_ACCEPTED` significa que el webhook devolvió HTTP 2xx; comprueba en **n8n → Executions** que sus nodos enviaron los dos mensajes y en ambos teléfonos que llegaron. Una respuesta 2xx por sí sola no confirma la entrega de WhatsApp. El Webhook de n8n debe responder pronto, antes de las pausas y envíos de WhatsApp. Para rechazar un secreto incorrecto usa preferentemente **Header Auth** en el nodo Webhook; si validas el secreto o el evento con un nodo `IF`, conecta la rama rechazada a **Respond to Webhook** con un código distinto de 2xx. Si devuelve 200 en esa rama, Apps Script no puede distinguir el rechazo. [Webhook y autenticación de n8n](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/) · [Respond to Webhook](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.respondtowebhook/)
@@ -154,7 +158,7 @@ Las vistas muestran cuentas ficticias e importes ilustrativos. Las reglas DEMO s
 
 ### Prueba por el formulario con las cuentas de muestra de la hoja
 
-Abre [Prueba de cuentas de pago](https://transferenciaswebmobile.pages.dev/?prueba_pago=1) después de publicar la web `2026.12.10.3` y Apps Script `2026.12.10.2`. Ingresa un teléfono que controles, selecciona USD y Transferencia bancaria y confirma el formulario. La solicitud lleva una marca de PRUEBA en la planilla, el seguimiento y el bloque de cuenta de WhatsApp. Usa la pantalla para verificar la asignación y evita realizar pagos. En este ensayo se desactivan los comprobantes y el cierre operativo.
+Abre [Prueba de cuentas de pago](https://transferenciaswebmobile.pages.dev/?prueba_pago=1) después de publicar la web `2026.12.10.4` y Apps Script `2026.12.10.3`. Ingresa un teléfono que controles, selecciona USD y Transferencia bancaria y confirma el formulario. La solicitud lleva una marca de PRUEBA en la planilla, el seguimiento y el bloque de cuenta de WhatsApp. Usa la pantalla para verificar la asignación y evita realizar pagos. En este ensayo se desactivan los comprobantes y el cierre operativo.
 
 El tramo se calcula según el **total a pagar**, con el cargo vigente si corresponde. Prueba un total inferior a 100 USD y otro de 100 USD o más. `CTA-01` cubre 0 a 99,99 USD y `CTA-02` empieza en 100 USD. Por ejemplo, con un cargo del 13 %, enviar 80 USD da un total de 90,40 USD y enviar 100 USD da un total de 113,00 USD. En el registro de `diagnosticarCuentasPagoUSD`, busca `reglaMuestra: "CTA-01"` para 99,99 USD y `reglaMuestra: "CTA-02"` para 100 USD, en el medio **Transferencia bancaria**. El formulario de ensayo usa las dos filas de ejemplo.
 
@@ -167,9 +171,9 @@ El tramo se calcula según el **total a pagar**, con el cargo vigente si corresp
 ### Actualiza Apps Script
 
 1. En la planilla, abre **Extensiones → Apps Script → Editor → Code.gs**. Reemplaza su contenido con el [Code.gs del proyecto](Code.gs) y guarda. Deja los demás archivos, las propiedades y los activadores existentes en sus lugares.
-2. Escoge `diagnosticarCuentasPagoUSD` en el desplegable de funciones para probar el editor. Si no aparece, comprueba que guardaste el nuevo archivo y que la primera constante indica `2026.12.10.2`.
+2. Escoge `diagnosticarCuentasPagoUSD` en el desplegable de funciones para probar el editor. Si no aparece, comprueba que guardaste el nuevo archivo y que la primera constante indica `2026.12.10.3`.
 3. Pulsa **Implementar → Administrar implementaciones → aplicación web existente → Editar → Nueva versión → Implementar**. Así la URL pública sigue siendo la misma.
-4. Abre la URL `/exec?health=1`. Debe indicar `version: "2026.12.10.2"` y `ok: true`.
+4. Abre la URL `/exec?health=1`. Debe indicar `version: "2026.12.10.3"` y `ok: true`.
 
 ## Lee y atiende los incidentes
 

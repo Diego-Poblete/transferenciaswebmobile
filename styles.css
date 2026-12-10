@@ -207,6 +207,7 @@ h1:focus { outline: none; }
 }
 .wizard-nav { margin-bottom: 1.75rem; }
 .stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; padding: 0; list-style: none; }
+.stepper[data-account="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .step-marker {
   display: flex;
   flex-direction: column;

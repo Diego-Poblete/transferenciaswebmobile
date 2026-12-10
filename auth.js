@@ -381,10 +381,10 @@ window.transferAuth = (() => {
     async deleteRecipient(uid, id) {
       return value(await owned(uid).from("saved_recipients").delete().eq("user_id", uid).eq("id", id));
     },
-    async transfers(uid, offset = 0) {
+    async transfers(uid, offset = 0, limit = 50) {
       return value(await owned(uid).from("user_transfers")
         .select("id,request_id,created_at,origin_amount,origin_currency,dest_amount,dest_currency,recipient_name")
-        .eq("user_id", uid).order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + 49));
+        .eq("user_id", uid).order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + limit - 1));
     },
     async transferAccess(uid, id) {
       return value(await owned(uid).from("user_transfers").select("request_id,tracking_token")

@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.10.3";
+const WEB_RELEASE = "2026.12.10.4";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -234,9 +234,11 @@ const transferAuth = window.transferAuth ?? { status: () => "config" };
 let accountUser = null;
 let accountProfile = null;
 let accountGeneration = 0;
+let senderEditReturnStep = null;
 let savedRecipients = [];
 let recipientsHasMore = false;
 let accountTransfers = [];
+let recentTransfersRequest = 0;
 let pendingAccountContext = null;
 let accountSyncJob = null;
 let authBusy = false;
@@ -1034,20 +1036,14 @@ function selectedRecipientBank() {
 
 function showStep(index, focus = true) {
   step = index;
+  if (step !== 0) senderEditReturnStep = null;
   clearFieldErrors();
   panels.forEach((panel, position) => {
     panel.hidden = position !== step;
     panel.classList.toggle("is-entering", position === step && focus && !reducedMotion.matches);
   });
-  stepMarkers.forEach((marker, position) => {
-    marker.classList.toggle("is-complete", position < step);
-    if (position === step) marker.setAttribute("aria-current", "step");
-    else marker.removeAttribute("aria-current");
-    marker.querySelector(".step-dot").textContent = position < step ? "✓" : String(position + 1);
-  });
-  $("progress-fill").style.width = `${(step + 1) / panels.length * 100}%`;
-  $("back").hidden = step === 0;
-  $("next").textContent = step === panels.length - 1 ? "Revisar solicitud" : "Continuar";
+  updateWizardProgress();
+  $("next").textContent = step === panels.length - 1 ? "Revisar solicitud" : step === 0 && accountUser ? "Confirmar mis datos" : "Continuar";
   const heading = panels[step].querySelector("h1");
   if (step === 0) updateSavedProfile();
   if (focus) focusHeading(heading);
@@ -1060,6 +1056,26 @@ function showStep(index, focus = true) {
   }
   if (step === 1) void updateQuote();
   if (step === 2) updateAccountField();
+}
+
+function updateWizardProgress() {
+  const first = accountUser ? 1 : 0;
+  wizard.querySelector(".wizard-nav").hidden = step < first;
+  wizard.querySelector(".stepper").dataset.account = String(first === 1);
+  stepMarkers.forEach((marker, position) => {
+    marker.hidden = position < first;
+    marker.classList.toggle("is-complete", position < step);
+    if (position === step) marker.setAttribute("aria-current", "step");
+    else marker.removeAttribute("aria-current");
+    marker.querySelector(".step-dot").textContent = position < step ? "✓" : String(position + 1 - first);
+  });
+  $("progress-fill").style.width = `${(step + 1 - first) / (panels.length - first) * 100}%`;
+  $("back").hidden = step === first;
+}
+
+function editSender(returnStep) {
+  if (accountUser) senderEditReturnStep = returnStep;
+  showStep(0);
 }
 
 function focusHeading(heading) {
@@ -1103,7 +1119,8 @@ function openReview() {
     edit.setAttribute("aria-label", "Editar " + title.toLowerCase());
     edit.addEventListener("click", () => {
       $("review-dialog").close("edit");
-      showStep(index);
+      if (index === 0) editSender(2);
+      else showStep(index);
     });
     header.append(heading, edit);
     const list = document.createElement("dl");
@@ -1196,7 +1213,8 @@ function setSubmitting(value) {
   wizard.setAttribute("aria-busy", String(value));
   panels[2].inert = value || Boolean(pendingAttempt);
   $("next").textContent = value ? "Registrando…"
-    : step < panels.length - 1 ? "Continuar"
+    : step === 0 && accountUser ? "Confirmar mis datos"
+      : step < panels.length - 1 ? "Continuar"
       : pendingAttempt ? "Verificar registro" : "Revisar solicitud";
 }
 
@@ -2338,6 +2356,7 @@ function resetWizard(withPreviewData = previewMode) {
   pendingAttempt = null;
   pendingAccountContext = null;
   draftPaymentMethod = "";
+  senderEditReturnStep = null;
   acceptedQuote = null;
   formStarted = false;
   formSubmitted = false;
@@ -2370,7 +2389,7 @@ function saveWizardDraft() {
   try {
     sessionStorage.setItem(WIZARD_DRAFT_KEY, JSON.stringify({
       step, fields, accounts, acceptedQuote, pendingAttempt, pendingAccountContext, formSubmitted, phonePrefixEdited,
-      owner: accountUser?.id || null, saveRecipient: $("save-recipient-toggle").checked,
+      owner: accountUser?.id || null, senderEditReturnStep, saveRecipient: $("save-recipient-toggle").checked,
       reviewOpen: $("review-dialog").open
     }));
   } catch {
@@ -2418,7 +2437,8 @@ function restoreWizardDraft() {
   phonePrefixEdited = draft.phonePrefixEdited === true || Boolean($("sender-phone").value);
   updateCountryLabels();
   updateAccountField(true);
-  showStep(draft.step, false);
+  senderEditReturnStep = accountUser && [1, 2].includes(draft.senderEditReturnStep) ? draft.senderEditReturnStep : null;
+  showStep(draft.step === 0 && accountUser && senderEditReturnStep === null ? 1 : draft.step, false);
   setSubmitting(false);
   if (pendingAttempt) {
     showWizardMessage(`Pulsa «Verificar registro» para comprobar la solicitud ${pendingAttempt.id}.`);
@@ -2463,7 +2483,7 @@ function leaveTracking() {
   setLookupOpen(false);
 }
 
-function openWizard(reset = false, targetStep = reset ? 0 : step) {
+function openWizard(reset = false, targetStep = reset ? (accountUser ? 1 : 0) : Math.max(step, accountUser ? 1 : 0)) {
   const resume = !previewMode && !reset && wizard.hidden && !formStarted;
   leaveTracking();
   if (reset) resetWizard();
@@ -2519,6 +2539,8 @@ function syncAccountControls() {
   $("user-menu-btn").classList.toggle("is-signed-in", signedIn);
   $("wizard-access").hidden = previewMode || signedIn;
   $("save-recipient-option").hidden = !signedIn;
+  $("confirm-sender-data").hidden = !signedIn;
+  $("recent-transfers").hidden = !signedIn || samplePaymentMode;
   $("account-review-notice").hidden = !signedIn;
   $("remember-profile").hidden = signedIn;
   $("saved-profile").hidden = signedIn || !readSavedProfile();
@@ -2588,6 +2610,7 @@ function enterAccount(user) {
     syncAccountControls();
     if (!wizard.hidden) autofillSender();
     void refreshAccountData();
+    void refreshRecentTransfers();
   }
   $("login-modal").close();
   $("register-modal").close();
@@ -2611,6 +2634,9 @@ function closeAccountSession(focus = true) {
   $("account-data-form").reset();
   $("account-recipients-list").replaceChildren();
   $("account-history-list").replaceChildren();
+  $("recent-transfers-list").replaceChildren();
+  $("recent-transfers-status").textContent = "";
+  ++recentTransfersRequest;
   try { localStorage.removeItem(LAST_TRACKING_KEY); } catch { /* El almacenamiento puede estar bloqueado. */ }
   syncAccountControls();
   if (!pendingAttempt && !submitting) showAccess(focus);
@@ -2821,17 +2847,39 @@ async function removeSavedRecipient(item, button) {
   }
 }
 
-function renderAccountTransfers() {
-  const list = $("account-history-list");
-  list.replaceChildren(...accountTransfers.map((item) => {
+function transferCards(transfers) {
+  return transfers.map((item) => {
     const date = new Date(item.created_at);
     const when = Number.isFinite(date.valueOf()) ? date.toLocaleDateString("es-CL") : "";
     const origin = [item.origin_amount, item.origin_currency].filter(Boolean).join(" ");
     const destination = [item.dest_amount, item.dest_currency].filter(Boolean).join(" ");
     return accountCard(item.request_id, [when, [origin, destination].filter(Boolean).join(" → "),
       item.recipient_name].filter(Boolean).join(" · "), [["Ver seguimiento", (button) => void openAccountTransfer(item, button)]]);
-  }));
+  });
+}
+
+function renderAccountTransfers() {
+  const list = $("account-history-list");
+  list.replaceChildren(...transferCards(accountTransfers));
   if (!accountTransfers.length) list.textContent = "Todavía no hay envíos guardados en esta cuenta.";
+}
+
+async function refreshRecentTransfers() {
+  const uid = accountUser?.id;
+  if (!uid || samplePaymentMode || previewMode) return;
+  const request = ++recentTransfersRequest;
+  const status = $("recent-transfers-status");
+  status.textContent = "Cargando tus últimos envíos…";
+  try {
+    const transfers = await transferAuth.transfers(uid, 0, 5);
+    if (request !== recentTransfersRequest || uid !== accountUser?.id) return;
+    $("recent-transfers-list").replaceChildren(...transferCards(transfers));
+    status.textContent = transfers.length ? "" : "Todavía no hay envíos guardados en esta cuenta.";
+  } catch {
+    if (request === recentTransfersRequest && uid === accountUser?.id) {
+      status.textContent = "No pudimos cargar tus últimos envíos. Puedes consultarlos desde Mis envíos.";
+    }
+  }
 }
 
 async function openAccountTransfer(item, button) {
@@ -3138,7 +3186,10 @@ async function saveAccountOrder(job) {
       job[field + "Saved"] = true;
       if (field === "profile") accountProfile = result.value;
       if (field === "recipient") void loadAccountPage("recipients");
-      if (field === "transfer" && $("account-hub-modal").open) void loadAccountPage("transfers");
+      if (field === "transfer") {
+        void refreshRecentTransfers();
+        if ($("account-hub-modal").open) void loadAccountPage("transfers");
+      }
     }
   }
   syncAccountControls();
@@ -3273,7 +3324,7 @@ bindIntegration("wizard", "submit", (event) => {
   if (!validateFields(step)) return;
   if (!previewMode && step === 2) {
     if (!validateFields(0)) {
-      showStep(0);
+      editSender(2);
       validateFields(0);
       return;
     }
@@ -3284,9 +3335,11 @@ bindIntegration("wizard", "submit", (event) => {
     }
   }
   if (step === 1) acceptedQuote = quote;
-  if (step < panels.length - 1) showStep(step + 1);
+  if (step === 0 && accountUser) showStep(senderEditReturnStep ?? 1);
+  else if (step < panels.length - 1) showStep(step + 1);
   else openReview();
 });
+$("confirm-sender-data").addEventListener("click", () => editSender(1));
 $("use-sender-data").addEventListener("click", () => {
   $("payer-name").value = $("sender-name").value.trim();
   $("payer-email").value = $("sender-email").value.trim();
@@ -3325,7 +3378,11 @@ $("review-dialog").addEventListener("close", (event) => {
   if (previewMode) setPreviewScreen(WIZARD_VIEWS[step]);
   else trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
 });
-$("back").addEventListener("click", () => { if (step > 0 && !submitting) showStep(step - 1); });
+$("back").addEventListener("click", () => {
+  if (submitting || pendingAttempt) return;
+  if (step === 0 && accountUser) showStep(senderEditReturnStep ?? 1);
+  else if (step > (accountUser ? 1 : 0)) showStep(step - 1);
+});
 $("lookup-toggle").addEventListener("click", () => setLookupOpen($("lookup-form").hidden));
 $("lookup-form").addEventListener("submit", (event) => {
   event.preventDefault();

@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.10.3">
-  <script defer src="auth.js?v=2026.12.10.3"></script>
-  <script defer src="app.js?v=2026.12.10.3"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.10.4">
+  <script defer src="auth.js?v=2026.12.10.4"></script>
+  <script defer src="app.js?v=2026.12.10.4"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -127,6 +127,7 @@
             <header class="section-heading">
               <h1 id="transfer-title" tabindex="-1">Tu transferencia</h1>
               <p>Elige los países y el monto que quieres enviar.</p>
+              <button id="confirm-sender-data" class="button btn-glass-secondary" type="button" hidden>Revisar mis datos personales</button>
             </header>
             <div class="card glass-surface rounded-2xl calculator">
               <div class="calculator-side">
@@ -183,6 +184,11 @@
                 <input id="reference" class="glass-input text-base min-h-[48px]" type="text" maxlength="180">
               </label>
             </div>
+            <section id="recent-transfers" class="field-stack" aria-labelledby="recent-transfers-title" hidden>
+              <h2 id="recent-transfers-title">Tus últimos envíos</h2>
+              <p id="recent-transfers-status" class="account-help" role="status"></p>
+              <div id="recent-transfers-list" class="field-stack"></div>
+            </section>
           </section>
 
           <section class="wizard-panel" aria-labelledby="recipient-title" hidden>
@@ -596,7 +602,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.12.10.3</footer>
+    <footer class="site-version">Versión web 2026.12.10.4</footer>
   </div>
 </body>
 </html>
