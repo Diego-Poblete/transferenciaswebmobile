@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.04.4";
+const WEB_RELEASE = "2026.12.10.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -111,6 +111,8 @@ const RECIPIENT_BANKS = Object.freeze({
   BR: ["Banco do Brasil", "Caixa Econômica Federal", "Itaú Unibanco", "Bradesco", "Santander Brasil", "Banco Inter", "Nubank (Nu Pagamentos)"]
 });
 const CUSTOM_BANK = "custom";
+const DEFAULT_ORIGIN_COUNTRY = "US";
+const SERVICE_CHARGE_NOTE = "Incluye el cargo por servicio de transferencia.";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
 const LAST_TRACKING_KEY = "transferencias-express:saved-tracking:v1";
@@ -238,6 +240,8 @@ let pendingAccountContext = null;
 let accountSyncJob = null;
 let authBusy = false;
 let authMailAction = null;
+const AUTH_LINK_KEY = "te-pending-auth-link";
+const AUTH_LINK_WINDOW = 10 * 60000;
 let passwordRecovery = false;
 let recoveryUser = null;
 const sentDiagnostics = new Map();
@@ -563,7 +567,7 @@ function populateSelectors() {
     phoneOption.setAttribute("aria-label", `${country.name} ${country.prefix}`);
     phoneCountrySelect.add(phoneOption);
   }
-  originSelect.value = "CL";
+  originSelect.value = DEFAULT_ORIGIN_COUNTRY;
   destinationSelect.value = "VE";
   phoneCountrySelect.value = suggestedPhoneCountry;
   updateCountryLabels();
@@ -601,6 +605,10 @@ function updatePaymentMethods() {
   const origin = originSelect.value;
   const methods = previewMode ? [DEFAULT_PAYMENT_METHOD, ...(PAYMENT_METHOD_EXAMPLES[origin] || []).map(([, name]) => name)] :
     [...new Set([...(siteSettings.paymentMethods.TODOS || [DEFAULT_PAYMENT_METHOD]), ...(siteSettings.paymentMethods[origin] || [])])];
+  if (origin === "US" && methods.includes("Zelle")) {
+    methods.splice(methods.indexOf("Zelle"), 1);
+    methods.unshift("Zelle");
+  }
   const selected = select.value || draftPaymentMethod;
   if (Array.from(select.options).slice(1).map((option) => option.value).join("\n") !== methods.join("\n")) {
     select.replaceChildren(new Option("Selecciona tu medio de pago", ""), ...methods.map((method) => new Option(method, method)));
@@ -814,10 +822,9 @@ function updateCalculator() {
   const receive = current && amount > 0 ? roundCurrency(amount * current.rate, destination) : 0;
   $("receive-amount").textContent = current ? amountFormats[destination].format(receive) : "—";
   $("quote-payment").hidden = !current || !(amount > 0);
+  $("quote-service-note").hidden = $("quote-payment").hidden || current?.commissionPercent === 0;
   if (!$("quote-payment").hidden) {
-    const { fee, total } = paymentTotals(amount, origin, current.commissionPercent);
-    $("quote-fee-percent").textContent = `(${current.commissionPercent.toLocaleString("es-CL")} %)`;
-    $("quote-fee").textContent = formatMoney(fee, origin);
+    const { total } = paymentTotals(amount, origin, current.commissionPercent);
     $("quote-total").textContent = formatMoney(total, origin);
   }
 }
@@ -909,32 +916,41 @@ function normalizePasteLabel(value) {
 }
 
 // Solo reconoce campos rotulados. No interpreta bloques ambiguos ni registra una solicitud.
-function parseBulkPaste(text, mode) {
+function parseBulkPaste(text) {
   const fields = {};
+  const labels = {
+    name: /^(nombre|nombre completo|nombre y apellido[s]?|nombre del destinatario|destinatario|beneficiario|titular|nombre del titular|razon social)$/,
+    document: /^(documento|documento de identidad|documento del titular|cedula|cedula o rif|rut|dni|rif|pasaporte)$/,
+    bank: /^(banco|banco destino|banco de destino|entidad|entidad de destino)$/,
+    accountType: /^(tipo de cuenta|tipo cuenta|metodo de recepcion|como recibira)$/,
+    accountNumber: /^(cuenta|numero de cuenta|numero de cuenta bancaria|cuenta bancaria|telefono pago movil|llave pix|numero de telefono)$/,
+    email: /^(correo|correo electronico|correo del destinatario|email|e mail)$/
+  };
+  const skipped = new Set();
+  const conflicted = new Set();
   for (const line of String(text).split(/\r?\n/).slice(0, 60)) {
+    if (!line.trim()) continue;
     const match = /^\s*(?:[-•]\s*)?([^:：]{2,60})[:：]\s*(.+?)\s*$/.exec(line);
-    if (!match) continue;
+    if (!match) {
+      skipped.add("líneas sin etiqueta");
+      continue;
+    }
     const label = normalizePasteLabel(match[1]);
     const value = match[2].replace(/^\*+|\*+$/g, "").trim();
-    if (!value) continue;
-    let key = "";
-    if (mode === "sender") {
-      if (/^(?:nombre|nombre completo|nombre y apellido|nombre y apellidos|remitente|nombre del remitente)$/.test(label)) key = "name";
-      else if (/^(?:documento|documento de identidad|rut|dni|cedula|cedula de identidad|pasaporte)$/.test(label)) key = "document";
-      else if (label === "nacionalidad") key = "nationality";
-      else if (/^(?:correo|correo electronico|email|e mail)$/.test(label)) key = "email";
-      else if (/^(?:whatsapp|telefono|telefono whatsapp|celular|movil)$/.test(label)) key = "phone";
-    } else {
-      if (/^(?:nombre|nombre completo|nombre del destinatario|destinatario|beneficiario|titular|nombre del titular|razon social)$/.test(label)) key = "name";
-      else if (/^(?:documento|documento de identidad|documento del titular|cedula|cedula o rif|rut|dni|rif|pasaporte)$/.test(label)) key = "document";
-      else if (/^(?:banco|banco destino|banco de destino|entidad|entidad de destino)$/.test(label)) key = "bank";
-      else if (/^(?:tipo de cuenta|tipo cuenta|metodo de recepcion|como recibira)$/.test(label)) key = "accountType";
-      else if (/^(?:cuenta|numero de cuenta|numero de cuenta bancaria|cuenta bancaria|telefono pago movil|llave pix|numero de telefono)$/.test(label)) key = "accountNumber";
-      else if (/^(?:correo|correo electronico|correo del destinatario|email|e mail)$/.test(label)) key = "email";
+    const key = Object.keys(labels).find((name) => labels[name].test(label));
+    if (!key || !value || conflicted.has(key)) {
+      if (!key) skipped.add(label);
+      continue;
     }
-    if (key) fields[key] = value;
+    if (fields[key] && fields[key] !== value) {
+      delete fields[key];
+      conflicted.add(key);
+      skipped.add(label + " repetido");
+      continue;
+    }
+    fields[key] = value;
   }
-  return fields;
+  return { fields, skipped: [...skipped] };
 }
 
 function pasteTextField(id, value) {
@@ -944,22 +960,13 @@ function pasteTextField(id, value) {
   return true;
 }
 
-function pasteSenderPhone(value) {
-  const digits = value.replace(/\D/g, "");
-  if (!digits) return false;
-  const countries = Object.entries(COUNTRIES).sort((a, b) => b[1].prefix.length - a[1].prefix.length);
-  const international = countries.find(([, country]) => {
-    const prefix = country.prefix.slice(1);
-    return digits.startsWith(prefix) && country.phoneLengths.includes(digits.length - prefix.length);
-  });
-  if (value.trim().startsWith("+") && !international) return false;
-  const countryCode = international?.[0] || phoneCountrySelect.value;
-  const local = international ? digits.slice(international[1].prefix.length - 1) : digits;
-  if (local.length > $("sender-phone").maxLength) return false;
-  phoneCountrySelect.value = countryCode;
-  $("sender-phone").value = local;
-  phonePrefixEdited = true;
-  return true;
+function bankBelongsElsewhere(value, country) {
+  const name = normalizePasteLabel(value);
+  const matches = (banks) => banks.some((bank) => normalizePasteLabel(bank) === name);
+  const own = country === "VE" ? BANKS_VE.map(([, bank]) => bank) : RECIPIENT_BANKS[country] || [];
+  if (matches(own)) return false;
+  return Object.entries(RECIPIENT_BANKS).some(([code, banks]) => code !== country && matches(banks)) ||
+    country !== "VE" && matches(BANKS_VE.map(([, bank]) => bank));
 }
 
 function pasteRecipientBank(value) {
@@ -970,7 +977,7 @@ function pasteRecipientBank(value) {
     $("recipient-bank-ve").value = code;
     return true;
   }
-  if (value.length > $("recipient-bank").maxLength) return false;
+  if (value.length > $("recipient-bank").maxLength || bankBelongsElsewhere(value, destinationSelect.value)) return false;
   const bank = RECIPIENT_BANKS[destinationSelect.value]?.find((name) =>
     normalizePasteLabel(name) === normalizePasteLabel(value));
   $("recipient-bank-picker").value = bank || CUSTOM_BANK;
@@ -997,55 +1004,67 @@ function pasteRecipientAccountType(value) {
   return true;
 }
 
-function applyBulkPaste(mode) {
-  const prefix = mode === "sender" ? "paste-sender" : "paste-recipient";
-  const input = $(`${prefix}-text`);
-  const status = $(`${prefix}-status`);
-  const fields = parseBulkPaste(input.value, mode);
-  const skipped = [];
-  let count = 0;
+let stagedRecipientPaste = null;
+
+function resetRecipientPaste() {
+  stagedRecipientPaste = null;
+  $("paste-recipient-preview").hidden = true;
+  $("paste-recipient-preview").replaceChildren();
+  $("paste-recipient-apply").textContent = "Revisar datos pegados";
+}
+
+function applyBulkPaste() {
+  const input = $("paste-recipient-text");
+  const status = $("paste-recipient-status");
+  const country = destinationSelect.value;
+  const pending = stagedRecipientPaste;
+  if (!pending || pending.text !== input.value || pending.country !== country) {
+    resetRecipientPaste();
+    const { fields, skipped } = parseBulkPaste(input.value);
+    const descriptions = { name: "Titular", document: "Documento", bank: "Banco", accountType: "Tipo de cuenta",
+      accountNumber: "Cuenta o teléfono", email: "Correo" };
+    if (fields.bank && bankBelongsElsewhere(fields.bank, country)) {
+      status.dataset.error = "true";
+      status.textContent = "El banco pegado corresponde a otro país. Corrige el banco o cambia el destino en Transferencia.";
+      return;
+    }
+    if (!Object.keys(fields).length) {
+      status.dataset.error = "true";
+      status.textContent = "No reconocí datos. Escribe una línea por campo, por ejemplo «Nombre: Ana Pérez».";
+      return;
+    }
+    stagedRecipientPaste = { text: input.value, country, fields, skipped };
+    const preview = $("paste-recipient-preview");
+    preview.replaceChildren(...Object.entries(fields).map(([key, value]) => {
+      const line = document.createElement("p");
+      line.textContent = descriptions[key] + ": " + value;
+      return line;
+    }));
+    preview.hidden = false;
+    $("paste-recipient-apply").textContent = "Aplicar datos al formulario";
+    status.dataset.error = "false";
+    status.textContent = skipped.length ? "Revisa la vista previa. Quedó sin aplicar: " + skipped.join(", ") + "." :
+      "Revisa los datos para " + COUNTRIES[country].name + " antes de aplicarlos.";
+    return;
+  }
+  const { fields, skipped } = pending;
   const copy = (key, id, label) => {
-    if (!fields[key]) return;
-    if (pasteTextField(id, fields[key])) count += 1;
-    else skipped.push(label);
+    if (fields[key] && !pasteTextField(id, fields[key])) skipped.push(label);
   };
-  copy("name", `${mode === "sender" ? "sender" : "recipient"}-name`, "nombre");
-  copy("document", `${mode === "sender" ? "sender" : "recipient"}-document`, "documento");
-  if (mode === "sender") {
-    copy("nationality", "sender-nationality", "nacionalidad");
-    copy("email", "sender-email", "correo");
-    if (fields.phone) {
-      if (pasteSenderPhone(fields.phone)) count += 1;
-      else skipped.push("WhatsApp");
-    }
-  } else {
-    updateAccountField(true);
-    if (fields.accountNumber && !fields.bank && destinationSelect.value === "VE" && /^\d{20}$/.test(fields.accountNumber)) {
-      fields.bank = fields.accountNumber.slice(0, 4);
-    }
-    if (fields.bank) {
-      if (pasteRecipientBank(fields.bank)) count += 1;
-      else skipped.push("banco");
-    }
-    if (fields.accountType) {
-      if (pasteRecipientAccountType(fields.accountType)) count += 1;
-      else skipped.push("tipo de cuenta");
-    }
-    copy("accountNumber", "recipient-account", "cuenta");
-    copy("email", "recipient-email", "correo");
-  }
-  status.dataset.error = count === 0 ? "true" : "false";
-  status.textContent = count ? `Completé ${count} ${count === 1 ? "campo" : "campos"}. Revisa los datos antes de continuar.` +
-    (skipped.length ? ` Completa manualmente: ${skipped.join(", ")}.` : "") :
-    "No reconocí datos. Escribe una línea por campo, por ejemplo «Nombre: Ana Pérez».";
-  if (!count) return;
+  updateAccountField(true);
+  const digits = fields.accountNumber?.replace(/[\s-]/g, "") || "";
+  const inferredBank = country === "VE" && /^\d{20}$/.test(digits) ? digits.slice(0, 4) : "";
+  if ((fields.bank || inferredBank) && !pasteRecipientBank(fields.bank || inferredBank)) skipped.push("banco");
+  if (fields.accountType && !pasteRecipientAccountType(fields.accountType)) skipped.push("tipo de cuenta");
+  copy("name", "recipient-name", "nombre");
+  copy("document", "recipient-document", "documento");
+  copy("accountNumber", "recipient-account", "cuenta");
+  copy("email", "recipient-email", "correo");
+  resetRecipientPaste();
   input.value = "";
-  clearFieldErrors();
-  if (!formStarted) {
-    formStarted = true;
-    trackEvent("form_start", { form_id: "wizard" });
-  }
-  trackEvent("bulk_paste_apply", { form_id: "wizard", step: mode, field_count: count });
+  status.dataset.error = "false";
+  status.textContent = skipped.length ? "Revisa los campos del formulario. Completa manualmente: " + skipped.join(", ") + "." :
+    "Datos aplicados. Revisa los campos del destinatario antes de continuar.";
   saveWizardDraft();
 }
 
@@ -1092,6 +1111,10 @@ function validateFields(index) {
     if (ve && (isMobile ? !/^(?:0|\+?58)?4\d{9}$/.test(digits) : !/^\d{20}$/.test(digits) || !digits.startsWith($("recipient-bank-ve").value))) {
       showWizardMessage(isMobile ? "Ingresa el teléfono venezolano asociado a Pago Móvil." :
         "Ingresa los 20 dígitos de la cuenta. Los primeros cuatro deben coincidir con el banco.", account);
+      return false;
+    }
+    if (!ve && bankBelongsElsewhere(selectedRecipientBank(), destinationSelect.value)) {
+      showWizardMessage("El banco no corresponde al país de destino seleccionado.", $("recipient-bank"));
       return false;
     }
     if (!ve && selectedAccountType() !== WALLET_TYPE && !/^\d[\d -]*$/.test(value)) {
@@ -1192,16 +1215,15 @@ function openReview() {
   if (!quote) return;
   const value = (id) => $(id).value.trim();
   const amount = readAmount();
-  const { fee, total } = paymentTotals(amount, quote.origin, quote.commissionPercent);
+  const { total } = paymentTotals(amount, quote.origin, quote.commissionPercent);
   const sections = [
     ["Tus datos personales", [
       ["Nombre", value("sender-name")], ["Nacionalidad", value("sender-nationality")], ["Documento", value("sender-document")],
       ["Correo", value("sender-email")], ["WhatsApp", readPhone()]
     ]],
     ["Transferencia y pago", [
-      ["Monto solicitado", formatMoney(amount, quote.origin)],
-      ["Comisión", formatMoney(fee, quote.origin)],
-      ["Total a depositar", formatMoney(total, quote.origin)],
+      ["Total a pagar", formatMoney(total, quote.origin)],
+      ["Detalle del pago", quote.commissionPercent > 0 ? SERVICE_CHARGE_NOTE : ""],
       ["Recibe", formatMoney(roundCurrency(amount * quote.rate, quote.destination), quote.destination)],
       ["Medio de pago", value("origin-bank")], ["Titular del pago", value("payer-name")], ["Correo del pago", value("payer-email")],
       ["Referencia", value("reference")]
@@ -1311,6 +1333,7 @@ function setSubmitting(value) {
   $("logout-btn").disabled = value || Boolean(pendingAttempt);
   $("next").disabled = value;
   $("back").disabled = value || Boolean(pendingAttempt);
+  $("clear-draft").disabled = value || Boolean(pendingAttempt);
   $("lookup-toggle").disabled = value;
   $("home-link").setAttribute("aria-disabled", String(value));
   wizard.setAttribute("aria-busy", String(value));
@@ -1409,7 +1432,7 @@ async function registerTransfer() {
     if (!pendingAttempt) {
       await updateQuote();
       if (!sameQuote(quote, acceptedQuote)) {
-        showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
+        showQuoteReview("La cotización cambió. Revisa la tasa y el total a pagar antes de continuar.");
         return;
       }
       const usdRate = quote.origin === "USD" ? 1 : (await getRates(quote.origin, quote.day)).rates.USD;
@@ -1456,7 +1479,7 @@ async function registerTransfer() {
         settingsUntil = 0;
         quote = updated;
         updateCalculator();
-        showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
+        showQuoteReview("La cotización cambió. Revisa la tasa y el total a pagar antes de continuar.");
         return;
       }
       if (result?.code === "INVALID_REQUEST") {
@@ -1706,7 +1729,8 @@ function renderTracking(result, replayChecks = false) {
   const completed = stageIndex(result.status) + 1;
   const hasFee = Number.isFinite(result.totalDepositar) && result.totalDepositar > result.montoOrigen;
   const finalAmount = completed === STAGES.length && Number.isFinite(result.montoFinal) && result.montoFinal > 0;
-  $("tracking-origin-label").textContent = hasFee ? "Total con comisión" : "Monto enviado";
+  $("tracking-origin-label").textContent = "Total a pagar";
+  $("tracking-service-note").hidden = !hasFee;
   $("tracking-origin").textContent = formatMoney(hasFee ? result.totalDepositar : result.montoOrigen, result.monedaOrigen);
   $("tracking-destination-label").textContent = finalAmount ? "Monto transferido" : "Monto a recibir";
   $("tracking-destination").textContent = formatMoney(finalAmount ? result.montoFinal : result.montoDestino, result.monedaDestino);
@@ -1748,7 +1772,7 @@ function renderDeposit(result, completed) {
   const account = result.depositAccount;
   if (!account?.accountNumber || !account.bank || !account.holder || !trackingReceiptToken) {
     if (result.comprobanteRecibido) return;
-    $("deposit-pending").textContent = "El operador te indicará por WhatsApp dónde realizar el pago.";
+    $("deposit-pending").textContent = "Tu solicitud está registrada. Confirma los datos de pago con el operador antes de transferir.";
     $("deposit-pending").hidden = false;
     return;
   }
@@ -1819,6 +1843,7 @@ async function copyDeposit(text, button, target) {
 
 function renderPayment(result, completed) {
   const received = Boolean(result.comprobanteRecibido);
+  if (received || completed !== 1) $("share-receipt").hidden = true;
   receiptFormat = result.comprobanteFormato === 2 ? 2 : 1;
   $("payment-card").hidden = completed !== 1;
   $("receipt-form").hidden = received || !result.comprobanteHabilitado || !trackingReceiptToken;
@@ -1840,6 +1865,7 @@ function resetReceiptForm() {
   receiptRequest = null;
   receiptFormat = 1;
   $("receipt-form").reset();
+  $("share-receipt").hidden = true;
   $("receipt-submit").disabled = false;
   $("receipt-file").disabled = false;
   showReceiptMessage();
@@ -1994,6 +2020,7 @@ function hideTrackingDetails() {
   resetTrackingTimeline();
   cancelVoucherDownload();
   $("tracking-amounts").hidden = true;
+  $("tracking-service-note").hidden = true;
   $("tracking-origin").textContent = "";
   $("tracking-destination").textContent = "";
   $("tracking-details").hidden = true;
@@ -2430,7 +2457,10 @@ async function submitProfile(event) {
 function resetWizard(withPreviewData = previewMode) {
   clearWizardDraft();
   wizard.reset();
-  originSelect.value = "CL";
+  $("paste-recipient").open = false;
+  $("paste-recipient-status").textContent = "";
+  resetRecipientPaste();
+  originSelect.value = DEFAULT_ORIGIN_COUNTRY;
   destinationSelect.value = "VE";
   phonePrefixEdited = false;
   phoneCountrySelect.value = suggestedPhoneCountry;
@@ -2536,7 +2566,7 @@ async function restoreDraftReview(reopen) {
   }
   if (wizard.hidden || step !== 2 || pendingAttempt) return;
   if (!sameQuote(quote, acceptedQuote)) {
-    showQuoteReview("La cotización cambió. Revisa la tasa, la comisión y el total antes de continuar.");
+    showQuoteReview("La cotización cambió. Revisa la tasa y el total a pagar antes de continuar.");
     return;
   }
   if (!$("origin-bank").value) {
@@ -2811,10 +2841,27 @@ function renderSavedRecipientPicker() {
     ...savedRecipients.map((item) => new Option(item.alias || item.recipient_name, item.id)));
 }
 
-function useSavedRecipient(recipient) {
+function confirmWizardAction(title, message, label, action) {
+  const dialog = $("wizard-confirmation");
+  $("wizard-confirmation-title").textContent = title;
+  $("wizard-confirmation-text").textContent = message;
+  $("wizard-confirmation-accept").textContent = label;
+  dialog.returnValue = "";
+  dialog.addEventListener("close", () => { if (dialog.returnValue === "accept") action(); }, { once: true });
+  dialog.showModal();
+}
+
+function useSavedRecipient(recipient, confirmedCountry = false) {
   if (!recipient || !Object.prototype.hasOwnProperty.call(COUNTRIES, recipient.destination_country)
       || submitting || pendingAttempt) return;
   const changedCountry = destinationSelect.value !== recipient.destination_country;
+  if (changedCountry && !confirmedCountry) {
+    confirmWizardAction("Cambiar el país de destino",
+      "Este destinatario recibe en " + COUNTRIES[recipient.destination_country].name +
+      ". Confirma el cambio de moneda y revisa la nueva cotización.",
+      "Cambiar destino", () => useSavedRecipient(recipient, true));
+    return;
+  }
   $("account-hub-modal").close();
   if (wizard.hidden) openWizard();
   if (changedCountry) {
@@ -2834,11 +2881,9 @@ function useSavedRecipient(recipient) {
   $("recipient-account").value = recipient.account_number;
   $("recipient-email").value = recipient.recipient_email || "";
   updateAccountField(true);
-  showStep(2);
+  showStep(changedCountry ? 1 : 2);
+  if (changedCountry) showWizardMessage("Cambió el país de destino. Revisa la cotización antes de continuar.");
   saveWizardDraft();
-  if (changedCountry && !sameQuote(quote, acceptedQuote)) {
-    showWizardMessage("Cambió el país de destino. Revisa la cotización antes de registrar.");
-  }
 }
 
 function accountCard(title, description, buttons) {
@@ -3093,14 +3138,14 @@ $("confirm-account-email").addEventListener("click", () => {
     const { user } = await transferAuth.verifyEmailLink(authMailAction.hash, authMailAction.type);
     const type = authMailAction.type;
     if (type === "recovery") setPasswordRecovery(user);
-    authMailAction = null;
+    clearPendingAuthLink();
     $("confirm-account-email").hidden = true;
     if (type !== "recovery") enterAccount(user);
   });
 });
 bindIntegration("continue-guest-btn", "click", () => {
   if (authBusy || passwordRecovery) return;
-  authMailAction = null;
+  clearPendingAuthLink();
   $("confirm-account-email").hidden = true;
   rememberGuest(true);
   openWizard(!previewMode && !pendingAttempt, pendingAttempt ? 2 : 0);
@@ -3314,6 +3359,7 @@ wizard.addEventListener("change", (event) => {
     void updateQuote();
     trackQuotePair();
   }
+  if (event.target === destinationSelect) resetRecipientPaste();
   if (event.target === destinationSelect || ["account-type", "account-type-ve"].includes(event.target.name)) updateAccountField();
   saveWizardDraft();
 });
@@ -3338,15 +3384,14 @@ $("swap").addEventListener("click", () => {
   saveWizardDraft();
 });
 
-for (const mode of ["sender", "recipient"]) {
-  const prefix = mode === "sender" ? "paste-sender" : "paste-recipient";
-  bindIntegration(`${prefix}-apply`, "click", () => applyBulkPaste(mode));
-  $(prefix).addEventListener("toggle", () => {
-    if ($(prefix).open) return;
-    $(`${prefix}-text`).value = "";
-    $(`${prefix}-status`).textContent = "";
-  });
-}
+bindIntegration("paste-recipient-apply", "click", applyBulkPaste);
+$("paste-recipient-text").addEventListener("input", resetRecipientPaste);
+$("paste-recipient").addEventListener("toggle", () => {
+  if ($("paste-recipient").open) return;
+  $("paste-recipient-text").value = "";
+  $("paste-recipient-status").textContent = "";
+  resetRecipientPaste();
+});
 
 bindIntegration("wizard", "submit", (event) => {
   event.preventDefault();
@@ -3438,8 +3483,38 @@ $("home-link").addEventListener("click", (event) => {
 });
 bindIntegration("refresh", "click", () => void refreshTracking(true));
 bindIntegration("tracking-recovery-form", "submit", (event) => void recoverTracking(event));
+$("receipt-file").addEventListener("change", () => {
+  const file = $("receipt-file").files[0];
+  const files = file ? [file] : [];
+  $("share-receipt").hidden = previewMode || !file?.size || file.size > RECEIPT_MAX_BYTES ||
+    !navigator.canShare?.({ files });
+});
+$("share-receipt").addEventListener("click", async () => {
+  const file = $("receipt-file").files[0];
+  if (previewMode || !file?.size || file.size > RECEIPT_MAX_BYTES || !navigator.canShare?.({ files: [file] })) return;
+  try {
+    await navigator.share({ files: [file], text: "Comprobante de la solicitud " + trackingId });
+    showReceiptMessage("El comprobante se abrió para compartir. Si lo enviaste, espera la validación del operador.");
+  } catch (error) {
+    if (error.name !== "AbortError") showReceiptMessage("Abre el chat de WhatsApp y adjunta el archivo desde el teléfono.", true);
+  }
+});
 $("receipt-form").addEventListener("submit", (event) => void submitReceipt(event));
 $("copy-link").addEventListener("click", () => void copyTrackingLink());
+$("copy-code").addEventListener("click", async () => {
+  if (!ID_PATTERN.test(trackingId)) return;
+  const copied = await copyText(trackingId, $("copy-code"));
+  showTrackingMessage(copied ? "Código copiado." : "Selecciona y copia el código visible.", !copied);
+});
+$("clear-draft").addEventListener("click", () => {
+  if (submitting || pendingAttempt) return;
+  confirmWizardAction("Limpiar borrador", "Se vaciará el formulario que estás completando.",
+    "Limpiar borrador", () => {
+      resetWizard(false);
+      focusHeading($("sender-title"));
+      showWizardMessage("Borrador eliminado.");
+    });
+});
 $("download-voucher").addEventListener("click", () => void downloadVoucher());
 $("save-tracking").addEventListener("click", rememberTracking);
 $("forget-tracking").addEventListener("click", () => {
@@ -3609,6 +3684,30 @@ if (previewMode) {
   void checkPilotAccess();
 }
 
+function clearPendingAuthLink() {
+  authMailAction = null;
+  try { sessionStorage.removeItem(AUTH_LINK_KEY); } catch { /* El enlace también funciona en memoria. */ }
+}
+
+function validAuthLink(hash, type) {
+  return /^[A-Za-z0-9_-]{16,256}$/.test(hash || "") && ["email", "signup", "recovery"].includes(type);
+}
+
+function pendingAuthLink(hash, type) {
+  if (validAuthLink(hash, type)) {
+    const entry = { hash, type, createdAt: Date.now() };
+    try { sessionStorage.setItem(AUTH_LINK_KEY, JSON.stringify(entry)); } catch { /* El enlace también funciona en memoria. */ }
+    return entry;
+  }
+  try {
+    const entry = JSON.parse(sessionStorage.getItem(AUTH_LINK_KEY));
+    const age = Date.now() - entry?.createdAt;
+    if (age >= 0 && age < AUTH_LINK_WINDOW && validAuthLink(entry.hash, entry.type)) return entry;
+  } catch { /* No hay enlace disponible en esta pestaña. */ }
+  clearPendingAuthLink();
+  return null;
+}
+
 function startApp() {
   if (appStarted) return;
   appStarted = true;
@@ -3621,9 +3720,9 @@ function startApp() {
   const directId = pageParams.get("id");
   const hash = pageParams.get("token_hash");
   const type = pageParams.get("type");
-  const authLink = directId === null && /^[A-Za-z0-9_-]{16,256}$/.test(hash || "") && ["email", "signup", "recovery"].includes(type);
+  if (directId === null) authMailAction = pendingAuthLink(hash, type);
+  const authLink = directId === null && validAuthLink(hash, type);
   if (authLink) {
-    authMailAction = { hash, type };
     const url = new URL(window.location.href);
     url.searchParams.delete("token_hash");
     url.searchParams.delete("type");
@@ -3644,7 +3743,9 @@ function startApp() {
       trackView(WIZARD_VIEWS[step], panels[step].querySelector("h1").textContent);
     } else {
       showAccess(false);
-      $("confirm-account-email").hidden = !authMailAction || transferAuth.status() !== "ready";
+      const confirm = $("confirm-account-email");
+      confirm.hidden = !authMailAction || transferAuth.status() !== "ready";
+      if (authMailAction?.type === "recovery") confirm.textContent = "Continuar para cambiar mi contraseña";
     }
   }
   syncAccountControls();

@@ -108,6 +108,14 @@ new vm.Script(backend + `
         getNotes: () => values.map((_, i) => [notes[row + i - 1] || ""]) };
     }
   });
+  const seededRows = [ruleRows[0], ...PAYMENT_ACCOUNT_EXAMPLES.map((row) =>
+    row.map((value, index) => index === 1 ? "SI" : value).concat(""))];
+  for (const total of [99.99, 100, 100.01, 226]) {
+    assert.equal(selectPaymentAccount_(makeSheet(seededRows), "USD", total, total, DEFAULT_PAYMENT_METHOD), null);
+    const match = selectPaymentAccount_(makeSheet(ruleRows), "USD", total, total, DEFAULT_PAYMENT_METHOD);
+    assert.equal(match.account.id, total < 100 ? "BAJO" : "ALTO");
+    assert.equal(selectPaymentAccount_(makeSheet(ruleRows), "USD", total, total, "Zelle"), null);
+  }
   sheets.set(CONFIG.PAYMENT_ACCOUNTS_SHEET_NAME, makeSheet(ruleRows));
   sheets.set(QA_ACCOUNTS_SHEET_NAME, makeSheet([ruleRows[0],
     ["DEMO-ZELLE", "SI", 1, "USD", "USD_EQUIV", 0, "", "Zelle", "Banco", "", "FICTICIO-Z", "Titular", "", "", "", "Zelle"]
@@ -508,8 +516,21 @@ new vm.Script(backend + `
   const mailBeforeDisabled = mail.length;
   sendOperatorRegistration_(operatorSheet, 3, { ...order, id: otherId }, {});
   assert.equal(mail.length, mailBeforeDisabled);
-  sendPendingEmails_(digestSheet, 2, ccOrder, {});
-  assert.equal(mail.at(-1)[3].cc, ccOrder.recipientEmail);
+  sendPendingEmails_(digestSheet, 2, ccOrder, { completedAt: note.completedAt });
+  assert.equal(mail.at(-2)[3].cc, ccOrder.recipientEmail);
+  assert.ok(!mail.at(-2)[2].includes("#comprobante="));
+  assert.equal(mail.at(-1)[3].cc, undefined);
+  assert.ok(mail.at(-1)[2].includes("#comprobante="));
+  const readyNote = { completedAt: note.completedAt, clientCompleted: noFinalNote.clientCompleted };
+  const beforeVoucher = mail.length;
+  sendPendingEmails_(digestSheet, 2, ccOrder, readyNote);
+  sendPendingEmails_(digestSheet, 2, ccOrder, readyNote);
+  assert.equal(mail.length, beforeVoucher + 1);
+  assert.ok(readyNote.clientVoucherReady);
+  const voucherToken = /#comprobante=([a-f0-9]{32})/.exec(mail.at(-1)[2])[1];
+  assert.equal(hasTrackingAccess_(readyNote, voucherToken), true);
+  readyNote.completedTracking.expiresAt = Date.now() - 1;
+  assert.equal(hasTrackingAccess_(readyNote, voucherToken), false);
 
   const settlementEvents = [];
   const closingSheet = {
@@ -542,7 +563,7 @@ new vm.Script(backend + `
     getLastColumn: () => COLUMN.FINAL_AMOUNT } };
   onEditInstallable(amountEdit);
   assert.equal(settlementEvents[5][0], COLUMN.FINAL_WHATSAPP);
-  assert.equal(settlementEvents.length, 6);
+  assert.deepEqual(settlementEvents.slice(5).map(([column]) => column), [COLUMN.FINAL_WHATSAPP, "mail"]);
 
   // El aviso se encola tras guardar y el activador lo entrega sin bloquear el registro.
   const webhookId = "TRF-20261128-4567";

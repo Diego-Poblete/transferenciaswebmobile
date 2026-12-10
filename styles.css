@@ -663,6 +663,9 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .summary-amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.8rem; padding-top: 0.75rem; border-top: 1px solid var(--glass-border); }
 .summary-value { margin-top: 0.22rem; color: var(--amber-light); font-weight: 770; overflow-wrap: anywhere; }
 .tracking-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 0.45rem; margin-top: 0.85rem; }
+.tracking-actions #refresh { grid-column: 1 / -1; }
+.draft-actions { margin-bottom: 0.65rem; }
+#quote-service-note { color: var(--text-secondary); font-size: 0.875rem; margin-top: 0.35rem; }
 .tracking-actions .button { padding-inline: 0.3rem; font-size: 0.875rem; }
 .tracking-message { margin-top: 0.65rem; color: var(--text-secondary); font-size: 0.875rem; }
 .tracking-message[data-error="true"] { color: var(--error-text); }
