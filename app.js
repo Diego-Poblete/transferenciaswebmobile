@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.10.4";
+const WEB_RELEASE = "2026.12.12.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -82,6 +82,7 @@ const PREVIEW_SCREENS = {
   "comprobante-recibido": { label: "Comprobante en revisión", stage: 0 },
   "pago-confirmado": { label: "Pago confirmado", stage: 1 },
   "transferencia-enviada": { label: "Transferencia lista", stage: 2 },
+  "resena-destinatario": { label: "Reseña de quien recibe", recipientReview: true },
   "error-seguimiento": { label: "Solicitud no encontrada" }
 };
 const PREVIEW_ID = "TRF-20000101-0000";
@@ -470,9 +471,10 @@ function renderTestSummary() {
 
 async function showPreview(screen) {
   const scene = Object.prototype.hasOwnProperty.call(PREVIEW_SCREENS, screen) ? PREVIEW_SCREENS[screen] : PREVIEW_SCREENS.remitente;
-  if (scene.access) {
+  if (scene.access || scene.recipientReview) {
     showAccess();
-    setPreviewScreen("acceso");
+    setPreviewScreen(screen);
+    if (scene.recipientReview) void openFeedback({ id: PREVIEW_ID, invitation: PREVIEW_TOKEN });
     return;
   }
   if (scene.step !== undefined) {
@@ -1626,6 +1628,8 @@ function renderTracking(result, replayChecks = false) {
   $("tracking-amounts").hidden = false;
   $("tracking-details").hidden = false;
   renderTimeline(completed, result.comprobanteRecibido, replayChecks);
+  watchTransferCompletion(result, completed);
+  renderFeedback(result, completed);
   renderPayment(result, completed);
   renderDeposit(result, completed);
   $("download-voucher").hidden = completed !== STAGES.length || result.voucherDisponible !== true ||
@@ -1907,6 +1911,8 @@ async function downloadVoucher() {
 }
 
 function hideTrackingDetails() {
+  stopWatchingTransfer();
+  resetFeedback();
   resetReceiptForm();
   resetDeposit();
   resetTrackingTimeline();
@@ -2529,6 +2535,350 @@ function showAccess(focus = true) {
   showProfileStatus("access-status", "");
   if (focus) focusHeading($("access-title"));
   trackView("acceso", $("access-title").textContent);
+  void loadCustomerReviews();
+}
+
+// La portada solo recibe las opiniones públicas. El carrusel duplica tarjetas visuales,
+// nunca el número de reseñas ni los elementos accesibles de la lista de lectura.
+const reviewRail = $("reviews-rail");
+let reviewFrame = 0;
+let reviewPaused = reducedMotion.matches;
+let reviewVisible = false;
+let reviewLoading = false;
+let reviewItems = [];
+
+function reviewCard({ role, stars, comment }) {
+  const card = document.createElement("figure");
+  card.className = "card glass-surface review-card";
+  const byline = document.createElement("figcaption");
+  byline.className = "review-byline";
+  const rating = document.createElement("span");
+  rating.className = "review-stars";
+  rating.setAttribute("role", "img");
+  rating.setAttribute("aria-label", stars + " de 5 estrellas");
+  rating.textContent = "★".repeat(stars) + "☆".repeat(5 - stars);
+  byline.append(rating, role);
+  const quote = document.createElement("blockquote");
+  quote.textContent = "“" + comment + "”";
+  card.append(byline, quote);
+  return card;
+}
+
+function syncReviewMotion() {
+  cancelAnimationFrame(reviewFrame);
+  const motion = $("reviews-motion");
+  motion.hidden = reducedMotion.matches || reviewItems.length < 2;
+  motion.textContent = reviewPaused ? "Reanudar" : "Pausar";
+  if (motion.hidden || reviewPaused || !reviewVisible || document.hidden ||
+      $("reviews-list").open || $("auth-gate").hidden || reviewRail.matches(":hover, :focus")) return;
+  let last = performance.now();
+  let distance = reviewRail.scrollLeft;
+  const cycle = reviewRail.children[reviewItems.length].getBoundingClientRect().left -
+    reviewRail.firstElementChild.getBoundingClientRect().left;
+  if (!cycle) return;
+  const frame = (now) => {
+    distance = (distance + Math.min(now - last, 80) * 0.024) % cycle;
+    last = now;
+    reviewRail.scrollLeft = distance;
+    reviewFrame = requestAnimationFrame(frame);
+  };
+  reviewFrame = requestAnimationFrame(frame);
+}
+
+function drawReviews() {
+  const count = reviewItems.length;
+  const summary = $("reviews-summary");
+  $("customer-reviews").hidden = false;
+  $("reviews-empty").hidden = count > 0;
+  $("reviews-read").hidden = reviewRail.hidden = !count;
+  reviewRail.replaceChildren(...reviewItems.map(reviewCard));
+  reviewRail.scrollLeft = 0;
+  if (count > 1 && !reducedMotion.matches) {
+    for (const card of Array.from(reviewRail.children)) {
+      const copy = card.cloneNode(true);
+      copy.setAttribute("aria-hidden", "true");
+      reviewRail.append(copy);
+    }
+  }
+  const average = count ? (reviewItems.reduce((sum, item) => sum + item.stars, 0) / count).toFixed(1).replace(".", ",") : "";
+  summary.textContent = count ? average + " de 5 · " + (count === 1 ? "1 reseña publicada" : count + " reseñas recientes") : "";
+  if (previewMode) summary.textContent = "Ejemplos ficticios · Solo vista previa";
+  syncReviewMotion();
+}
+
+async function loadCustomerReviews() {
+  if (reviewLoading || samplePaymentMode || authMailAction) return;
+  reviewLoading = true;
+  try {
+    const result = previewMode ? { ok: true, reviews: [
+      { role: "Remitente", stars: 5, comment: "Ejemplo de envío. Pude seguir cada etapa desde el celular." },
+      { role: "Destinatario", stars: 4, comment: "Ejemplo de recepción. Me gustó recibir la confirmación del envío." },
+      { role: "Remitente", stars: 4, comment: "Ejemplo de atención. Me ayudaron a encontrar el comprobante." }
+    ] } : await postAppsScript({ action: "listReviews" }, 12000);
+    if (!result?.ok || !Array.isArray(result.reviews)) throw new Error();
+    reviewItems = result.reviews.filter(({ role, stars, comment }) =>
+      ["Remitente", "Destinatario"].includes(role) && Number.isInteger(stars) && stars >= 1 && stars <= 5 &&
+      typeof comment === "string" && comment.length <= 240);
+    drawReviews();
+  } catch {
+    // Las reseñas no condicionan el inicio de sesión ni las transferencias.
+    $("customer-reviews").hidden = true;
+  } finally {
+    reviewLoading = false;
+  }
+}
+
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(([entry]) => {
+    reviewVisible = entry.isIntersecting;
+    syncReviewMotion();
+  }).observe(reviewRail);
+} else reviewVisible = true;
+for (const event of ["mouseenter", "mouseleave", "focus", "blur"]) reviewRail.addEventListener(event, syncReviewMotion);
+reviewRail.addEventListener("pointerdown", () => { reviewPaused = true; syncReviewMotion(); });
+document.addEventListener("visibilitychange", syncReviewMotion);
+window.addEventListener("resize", syncReviewMotion);
+reducedMotion.addEventListener?.("change", () => {
+  reviewPaused = reducedMotion.matches;
+  if (reviewItems.length) drawReviews();
+});
+$("reviews-motion").addEventListener("click", () => { reviewPaused = !reviewPaused; syncReviewMotion(); });
+$("reviews-read").addEventListener("click", () => {
+  $("reviews-cards").replaceChildren(...reviewItems.map(reviewCard));
+  $("reviews-list").showModal();
+  syncReviewMotion();
+});
+$("reviews-list").addEventListener("close", syncReviewMotion);
+
+const feedbackDialog = $("feedback-dialog");
+const feedbackForm = $("feedback-form");
+const promptedReviews = new Set();
+let feedbackContext = null;
+let feedbackTimer = 0;
+let inviteRequest = null;
+let completionTimer = 0;
+let completionCheck = null;
+
+function stopWatchingTransfer() {
+  clearInterval(completionTimer);
+  completionCheck?.abort();
+  completionCheck = null;
+}
+
+// Detecta el cierre en una pestaña abierta sin volver a dibujar ni vaciar el formulario de pago.
+function watchTransferCompletion(result, stage) {
+  stopWatchingTransfer();
+  if (stage === STAGES.length || previewMode || samplePaymentMode || result.pruebaPago || !trackingReceiptToken) return;
+  let checks = 0;
+  completionTimer = setInterval(async () => {
+    if (document.hidden || trackingRequest || completionCheck || receiptRequest ||
+        document.querySelector("dialog[open]") || $("receipt-file").files.length) return;
+    if (++checks >= 15) clearInterval(completionTimer);
+    const controller = new AbortController();
+    completionCheck = controller;
+    try {
+      const next = await postAppsScript({ action: "lookupTracking", id: trackingId, receiptToken: trackingReceiptToken }, 16000, controller);
+      if (completionCheck !== controller || trackingRequest || receiptRequest || document.hidden ||
+          $("receipt-file").files.length || document.querySelector("dialog[open]")) return;
+      if (next?.ok && next.id === trackingId && validTracking(next) && stageIndex(next.status) === STAGES.length - 1) {
+        renderTracking(next);
+        showTrackingMessage("");
+      }
+    } catch { /* El botón Actualizar estado sigue disponible aunque falle la consulta de fondo. */ }
+    finally { if (completionCheck === controller) completionCheck = null; }
+  }, 60000);
+}
+
+function resetFeedback() {
+  clearTimeout(feedbackTimer);
+  inviteRequest?.abort();
+  inviteRequest = null;
+  if (feedbackContext?.receiptToken) feedbackDialog.close();
+  $("feedback-actions").hidden = true;
+  $("feedback-invite").disabled = false;
+  $("feedback-invite").hidden = false;
+  $("feedback-sharing").hidden = true;
+  $("feedback-link").value = "";
+  showProfileStatus("feedback-invite-status", "");
+}
+
+function renderFeedback(result, stage) {
+  if (stage !== STAGES.length || result.pruebaPago || samplePaymentMode || !trackingReceiptToken ||
+      (!previewMode && typeof result.senderReviewed !== "boolean")) {
+    resetFeedback();
+    return;
+  }
+  const id = trackingId;
+  $("feedback-actions").hidden = false;
+  $("feedback-open").hidden = Boolean(result.senderReviewed);
+  $("feedback-thanks").hidden = !result.senderReviewed;
+  $("feedback-invite-panel").hidden = Boolean(result.recipientReviewed);
+  clearTimeout(feedbackTimer);
+  if (!result.senderReviewed && !promptedReviews.has(id)) {
+    feedbackTimer = setTimeout(() => {
+      if (id === trackingId && !document.hidden && !$("feedback-open").hidden && !document.querySelector("dialog[open]")) {
+        $("feedback-open").click();
+      }
+    }, reducedMotion.matches ? 0 : 1350);
+  }
+}
+
+function feedbackMessage(message, error = false) {
+  showProfileStatus("feedback-status", message, error);
+}
+
+function finishFeedback(context) {
+  feedbackForm.hidden = true;
+  $("feedback-retry").hidden = true;
+  $("feedback-dismiss").textContent = "Cerrar";
+  $("feedback-title").textContent = "¡Gracias por tu opinión!";
+  $("feedback-intro").textContent = previewMode ? "Vista previa. No se guardó ningún dato." :
+    "Ya recibimos tu comentario. Solo se publica con tu permiso y después de revisarlo.";
+  feedbackMessage("");
+  if (context.receiptToken && context.id === trackingId) {
+    $("feedback-open").hidden = true;
+    $("feedback-thanks").hidden = false;
+  }
+  $("feedback-dismiss").focus();
+}
+
+function updateFeedbackControls() {
+  for (const input of feedbackForm.querySelectorAll('[name="rating"]')) {
+    input.parentElement.classList.toggle("is-rated", Number(input.value) <= Number(feedbackForm.elements.rating.value));
+  }
+  $("feedback-submit").textContent = previewMode ? "Simular envío" :
+    $("feedback-consent").checked ? "Enviar para revisión" : "Enviar comentario privado";
+}
+
+async function openFeedback(context) {
+  feedbackContext = context;
+  feedbackForm.reset();
+  updateFeedbackControls();
+  $("feedback-submit").disabled = false;
+  $("feedback-dismiss").textContent = "Ahora no";
+  $("feedback-retry").hidden = true;
+  $("feedback-title").textContent = context.invitation ? "¿Cómo fue recibir el dinero?" : "¿Cómo fue tu envío?";
+  $("feedback-intro").textContent = previewMode ? "Vista previa. Tu opinión no se guardará." :
+    "Tu opinión es opcional y nos ayuda a mejorar. Solo se publica si lo autorizas.";
+  feedbackForm.hidden = !previewMode && Boolean(context.invitation);
+  feedbackForm.inert = false;
+  feedbackMessage("");
+  if (!feedbackDialog.open) feedbackDialog.showModal();
+  if (!context.invitation || previewMode) return;
+  feedbackMessage("Verificando invitación…");
+  try {
+    const result = await postAppsScript({ action: "checkReview", ...context }, 15000);
+    if (feedbackContext !== context) return;
+    if (result?.code === "REVIEW_UNAVAILABLE") {
+      feedbackMessage("La invitación venció o ya no está disponible. Pide otro enlace a quien te envió el dinero.", true);
+    } else if (result?.ok && result.submitted === true) finishFeedback(context);
+    else if (result?.ok && result.submitted === false) {
+      feedbackMessage("");
+      feedbackForm.hidden = false;
+    } else throw new Error();
+  } catch {
+    if (feedbackContext !== context) return;
+    feedbackMessage("No pudimos verificar la invitación. Comprueba tu conexión.", true);
+    $("feedback-retry").hidden = false;
+  }
+}
+
+$("feedback-open").addEventListener("click", () => {
+  clearTimeout(feedbackTimer);
+  promptedReviews.add(trackingId);
+  void openFeedback({ id: trackingId, receiptToken: trackingReceiptToken });
+});
+$("feedback-retry").addEventListener("click", () => void openFeedback(feedbackContext));
+feedbackDialog.addEventListener("close", () => {
+  feedbackContext = null;
+  feedbackForm.reset();
+  feedbackMessage("");
+});
+feedbackForm.addEventListener("change", updateFeedbackControls);
+feedbackForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const context = feedbackContext;
+  if (!context || $("feedback-submit").disabled) return;
+  const comment = $("feedback-text").value.trim();
+  if (!comment) {
+    feedbackMessage("Escribe un comentario breve.", true);
+    $("feedback-text").focus();
+    return;
+  }
+  if (previewMode) return finishFeedback(context);
+  $("feedback-submit").disabled = true;
+  feedbackForm.inert = true;
+  feedbackMessage("Guardando tu opinión…");
+  try {
+    const result = await postAppsScript({ action: "submitReview", ...context, comment,
+      stars: Number(feedbackForm.elements.rating.value), consent: $("feedback-consent").checked }, 24000);
+    if (feedbackContext !== context) return;
+    if (result?.ok && result.submitted === true) finishFeedback(context);
+    else if (["INVALID_REVIEW", "REVIEW_UNAVAILABLE"].includes(result?.code)) feedbackMessage(result.error, true);
+    else throw new Error();
+  } catch {
+    if (feedbackContext === context) feedbackMessage("No pudimos confirmar el envío. Vuelve a intentarlo con este comentario.", true);
+  } finally {
+    if (feedbackContext === context) {
+      feedbackForm.inert = false;
+      $("feedback-submit").disabled = false;
+    }
+  }
+});
+
+$("feedback-invite").addEventListener("click", async () => {
+  if (previewMode) {
+    showProfileStatus("feedback-invite-status", "Vista previa. Solo los envíos reales generan invitaciones.");
+    return;
+  }
+  const controller = new AbortController();
+  inviteRequest = controller;
+  $("feedback-invite").disabled = true;
+  showProfileStatus("feedback-invite-status", "Creando enlace…");
+  try {
+    const result = await postAppsScript({ action: "inviteReview", id: trackingId, receiptToken: trackingReceiptToken }, 20000, controller);
+    if (inviteRequest !== controller) return;
+    if (!result?.ok || !RECEIPT_TOKEN_PATTERN.test(result.invitation)) throw new Error();
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.hash = "resena=" + trackingId + "." + result.invitation;
+    $("feedback-link").value = url.href;
+    $("feedback-sharing").hidden = false;
+    $("feedback-invite").hidden = true;
+    $("feedback-share").hidden = !navigator.share;
+    showProfileStatus("feedback-invite-status", "Comparte este enlace solo con el destinatario.");
+    $("feedback-link").focus({ preventScroll: true });
+    $("feedback-sharing").scrollIntoView({ block: "center" });
+  } catch {
+    if (inviteRequest === controller) showProfileStatus("feedback-invite-status", "No pudimos crear el enlace. Actualiza el estado y vuelve a intentarlo.", true);
+  } finally {
+    if (inviteRequest === controller) {
+      inviteRequest = null;
+      $("feedback-invite").disabled = false;
+    }
+  }
+});
+$("feedback-copy").addEventListener("click", async () => {
+  const copied = await copyText($("feedback-link").value, $("feedback-copy"));
+  showProfileStatus("feedback-invite-status", copied ? "Invitación copiada." : "Selecciona y copia el enlace de arriba.", !copied);
+});
+$("feedback-share").addEventListener("click", async () => {
+  try {
+    await navigator.share({ text: "¿Cómo fue recibir tu transferencia? Deja tu opinión en Transferencias Express.", url: $("feedback-link").value });
+  } catch (error) {
+    if (error.name !== "AbortError") showProfileStatus("feedback-invite-status", "Copia el enlace para compartirlo.", true);
+  }
+});
+
+function openReviewInvitation(invitation) {
+  const [id, token, extra] = invitation.split(".");
+  if (ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(token) && extra === undefined) {
+    void openFeedback({ id, invitation: token });
+  } else {
+    $("feedback-title").textContent = "Invitación incompleta";
+    $("feedback-intro").textContent = "Abre el enlace completo que recibiste para dejar tu opinión.";
+    feedbackForm.hidden = $("feedback-retry").hidden = true;
+    feedbackDialog.showModal();
+  }
 }
 
 function syncAccountControls() {
@@ -3700,6 +4050,11 @@ function startApp() {
   const authLink = directId === null && validAuthLink(hash, type);
   const location = new URL(window.location.href);
   const fragment = new URLSearchParams(location.hash.slice(1));
+  const invitation = fragment.get("resena");
+  if (invitation !== null) {
+    location.hash = "";
+    history.replaceState(null, "", location);
+  }
   const recovery = pageParams.get("auth") === "recovery" || type === "recovery" || fragment.get("type") === "recovery";
   const failed = pageParams.has("error") || pageParams.has("error_code") ||
     fragment.has("error") || fragment.has("error_code") || fragment.has("access_token");
@@ -3716,6 +4071,12 @@ function startApp() {
   startAnalytics();
   window.addEventListener("hashchange", () => {
     const id = new URLSearchParams(window.location.search).get("id")?.trim().toUpperCase();
+    const invitation = new URLSearchParams(window.location.hash.slice(1)).get("resena");
+    if (!id && invitation !== null) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      openReviewInvitation(invitation);
+      return;
+    }
     const token = trackingTokenFromLocation();
     if (id && !submitting && (id !== trackingId || token !== trackingReceiptToken)) openTracking(id, null, token);
   });
@@ -3739,5 +4100,6 @@ function startApp() {
   if (callback) {
     void finishAuthCallback({ code, flowId, recovery, failed }).then(initCustomerAuth);
   } else void initCustomerAuth();
+  if (invitation !== null && !directId && !callback && !authMailAction) openReviewInvitation(invitation);
   void suggestPhonePrefix();
 }

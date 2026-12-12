@@ -1,6 +1,13 @@
 "use strict";
 
-const API_RELEASE = "2026.12.10.3";
+const API_RELEASE = "2026.12.12.1";
+const REVIEWS = Object.freeze({
+  SHEET: "Reseñas",
+  HEADERS: ["Fecha y hora", "ID Solicitud", "Participante", "Estrellas", "Comentario", "Autoriza publicación", "Estado"],
+  STATES: ["PENDIENTE", "PUBLICADA", "OCULTA"],
+  INVITATION_MS: 7 * 24 * 60 * 60 * 1000,
+  MAX_PUBLIC: 30
+});
 const CONFIG = Object.freeze({
   SHEET_NAME: "Solicitudes",
   PAYMENT_ACCOUNTS_SHEET_NAME: "Cuentas_Pago",
@@ -76,6 +83,14 @@ const N8N_NOTIFICATION = Object.freeze({
   RETRY_BASE_MS: 60000,
   RETRY_MAX_MS: 3600000
 });
+const WHATSAPP_ALERT_SHEET = "Avisos_WhatsApp";
+const WHATSAPP_ALERT_HEADERS = [
+  "Activa", "Prioridad", "Alias", "WhatsApp destino", "Moneda Origen", "Moneda Destino",
+  "Medio de pago", "Evaluar Monto En", "Monto Mínimo", "Monto Máximo"
+];
+const WHATSAPP_SHIFT_HEADERS = ["Días (VE)", "Desde (VE)", "Hasta (VE)"];
+const WHATSAPP_SHIFT_DAYS = ["DOM", "LUN", "MAR", "MIE", "JUE", "VIE", "SAB"];
+const WHATSAPP_SHIFT_ZONE = "America/Caracas";
 const BINANCE_RATE_NOTE = "Binance P2P · USDT";
 const DEFAULT_PAYMENT_METHOD = "Transferencia bancaria";
 const PAYMENT_MOBILE_VE = "Pago Móvil";
@@ -131,7 +146,7 @@ const PILOT = Object.freeze({
   SHEET: "Acceso_Piloto", ACTIVE: "TRANSFERENCIAS_PILOT_ACTIVE", SECRET: "TRANSFERENCIAS_PILOT_SECRET",
   PUBLISHED_PERIOD: "TRANSFERENCIAS_PILOT_PUBLISHED_PERIOD", ROTATION_HOUR: 4, CALENDAR_DAY_MS: 86400000,
   HEADERS: ["Modo piloto", "Clave vigente", "Válida desde", "Vence a las (hora de Chile)"],
-  CONTROL_ACTIONS: ["pilotSession", "pilotUnlock", "pilotSignup", "config"]
+  CONTROL_ACTIONS: ["pilotSession", "pilotUnlock", "pilotSignup", "config", "listReviews"]
 });
 const TRACKING_RECOVERY = Object.freeze({
   QUEUE_KEY: "TRANSFERENCIAS_TRACKING_RECOVERY_QUEUE",
@@ -167,6 +182,7 @@ function instalarTriggers() {
     preparePaymentMethodExamples_(testSettings);
     prepareOperationsSheet_(spreadsheet, QA_ACCOUNTS_SHEET_NAME, [...PAYMENT_ACCOUNT_HEADERS, "Medio de pago"]);
     prepareOperationsSheet_(spreadsheet, INCIDENT_SHEET_NAME, INCIDENT_HEADERS);
+    prepareReviews_(spreadsheet);
     backfillReceiptLinks_(sheet, receiptsSheet, ORDER_RECEIPT_COLUMN);
     const receiptsFolder = getReceiptsFolder_();
     if (receiptsFolder.getName() !== CONFIG.RECEIPTS_FOLDER_NAME) receiptsFolder.setName(CONFIG.RECEIPTS_FOLDER_NAME);
@@ -203,6 +219,12 @@ function doPost(event) {
       return json_(length <= 512 ? pilotEntry_(payload, pilot) : failure_("INVALID_REQUEST", "Revisa el acceso de prueba."));
     }
     if (pilot && !validPilotSession_(pilot, payload.pilotSession)) return json_(pilotRequired_());
+    if (payload.action === "listReviews") return json_(listReviews_());
+    if (["inviteReview", "checkReview", "submitReview"].includes(payload.action)) {
+      screen = "seguimiento";
+      if (length > 2048) return json_(failure_("INVALID_REQUEST", "Revisa los datos de tu reseña."));
+      return json_(handleReview_(payload));
+    }
     if (payload.action === "pilotSignup") {
       return json_(pilot && length <= 768 ? pilotSignup_(pilot, payload.email) : failure_("INVALID_REQUEST", "Revisa el registro de prueba."));
     }
@@ -272,6 +294,7 @@ function doPost(event) {
         whatsappNotification: { status: "pending", token: payload.receiptToken, attempts: 0, retryAt: 0 } };
       note.receiptTokenHash = sha256Hex_(payload.receiptToken);
       if (samplePayment) note.samplePayment = true;
+      else note.whatsappNotification.alertUsd = usdEquivalent;
       if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
       try {
         note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
@@ -307,7 +330,7 @@ function doGet(event) {
         incidentes: Boolean(book.getSheetByName(INCIDENT_SHEET_NAME))
       };
       return json_({ ok: Object.values(checks).every(Boolean), version: API_RELEASE, checks,
-        pilotActive: isPilotActive_() });
+        pilotActive: isPilotActive_(), officialNotices: officialNotices_() });
     } catch {
       return json_({ ok: false, version: API_RELEASE, code: "HEALTH_ERROR" });
     }
@@ -363,6 +386,7 @@ function onEditInstallable(event) {
       if (order.status !== STATUSES[2] && note.completedAt) {
         delete note.completedAt;
         delete note.completedTracking;
+        delete note.recipientInvite;
         saveNote_(sheet, index, note);
       }
       if (order.status === STATUSES[1] && !note.paymentConfirmedAt) {
@@ -435,6 +459,92 @@ function prepareOperationsSheet_(spreadsheet, name, headers) {
     throw new Error("Revisa los encabezados de " + name + ".");
   }
   return sheet;
+}
+
+function prepareReviews_(book) {
+  const existing = book.getSheetByName(REVIEWS.SHEET);
+  if (existing && existing.getLastRow()) return prepareOperationsSheet_(book, REVIEWS.SHEET, REVIEWS.HEADERS);
+  const sheet = prepareOperationsSheet_(book, REVIEWS.SHEET, REVIEWS.HEADERS);
+  const rule = SpreadsheetApp.newDataValidation().requireValueInList(REVIEWS.STATES, true).setAllowInvalid(false).build();
+  sheet.getRange(2, 7, sheet.getMaxRows() - 1, 1).setDataValidation(rule);
+  [165, 185, 145, 95, 395, 175, 155].forEach((width, index) => sheet.setColumnWidth(index + 1, width));
+  sheet.getRange(2, 5, sheet.getMaxRows() - 1, 1).setWrap(true);
+  sheet.getRange("G1").setNote("Publica solo con permiso en F y sin datos personales. OCULTA retira la reseña de la portada.");
+  return sheet;
+}
+
+function validReview_(stars, comment) {
+  return Number.isInteger(stars) && stars >= 1 && stars <= 5 && typeof comment === "string" &&
+    comment.trim().length > 0 && comment.length <= 240 &&
+    !/(?:^[-=+'@]|@|https?:|www\.|trf[\s-]*\d|(?:\d[\s().+-]*){5}|[\w-]+\.[a-z]{2,}\b|[<>])/i.test(comment.trim());
+}
+
+function listReviews_() {
+  const book = getSheet_().getParent();
+  if (!book.getSheetByName(REVIEWS.SHEET)) return { ok: true, reviews: [] };
+  const sheet = prepareOperationsSheet_(book, REVIEWS.SHEET, REVIEWS.HEADERS);
+  const reviews = [];
+  // Limitar la respuesta a datos públicos, incluso si se editan filas manualmente.
+  for (let end = sheet.getLastRow(); end >= 2 && reviews.length < REVIEWS.MAX_PUBLIC; end -= 250) {
+    const first = Math.max(2, end - 249);
+    const range = sheet.getRange(first, 3, end - first + 1, 5);
+    const values = range.getValues();
+    const formulas = range.getFormulas();
+    for (let i = values.length - 1; i >= 0 && reviews.length < REVIEWS.MAX_PUBLIC; i--) {
+      const [role, stars, comment, consent, status] = values[i];
+      if (status !== "PUBLICADA" || consent !== "SI" || formulas[i].some(Boolean)) continue;
+      if (!["Remitente", "Destinatario"].includes(role) || !validReview_(stars, comment)) continue;
+      reviews.push({ role, stars, comment });
+    }
+  }
+  return { ok: true, reviews };
+}
+
+function handleReview_(payload) {
+  const denied = () => failure_("REVIEW_UNAVAILABLE", "Este enlace no está disponible. Comprueba que la transferencia haya finalizado o pide una nueva invitación.");
+  const recipient = payload.invitation !== undefined;
+  const token = recipient ? payload.invitation : payload.receiptToken;
+  if (typeof token !== "string" || !KEY_PATTERN.test(token) || (recipient && payload.receiptToken !== undefined)) return denied();
+  const sheet = getSheet_();
+  return withLock_(() => {
+    const index = findRow_(sheet, payload.id);
+    if (!index) return denied();
+    const note = readNote_(sheet, index);
+    const allowed = recipient
+      ? note.recipientInvite?.expiresAt > Date.now() && note.recipientInvite.tokenHash === sha256Hex_(token)
+      : hasTrackingAccess_(note, token);
+    if (!allowed || note.samplePayment || readOrder_(sheet, index).status !== STATUSES[2]) return denied();
+    if (payload.action === "inviteReview") {
+      if (recipient || note.recipientReviewed) return denied();
+      const invitation = Utilities.getUuid().replace(/-/g, "");
+      note.recipientInvite = { tokenHash: sha256Hex_(invitation), expiresAt: Date.now() + REVIEWS.INVITATION_MS };
+      saveNote_(sheet, index, note);
+      return { ok: true, invitation };
+    }
+    const flag = recipient ? "recipientReviewed" : "senderReviewed";
+    if (note[flag] || payload.action === "checkReview") return { ok: true, submitted: Boolean(note[flag]) };
+    const comment = typeof payload.comment === "string" ? payload.comment.replace(/\s+/g, " ").trim() : "";
+    if (payload.action !== "submitReview" || typeof payload.consent !== "boolean" || !validReview_(payload.stars, comment)) {
+      return failure_("INVALID_REVIEW", "Elige de 1 a 5 estrellas y escribe hasta 240 caracteres sin datos personales, códigos ni enlaces.");
+    }
+    const book = sheet.getParent();
+    const reviews = book.getSheetByName(REVIEWS.SHEET)
+      ? prepareOperationsSheet_(book, REVIEWS.SHEET, REVIEWS.HEADERS) : prepareReviews_(book);
+    const role = recipient ? "Destinatario" : "Remitente";
+    // Si una ejecución anterior guardó la fila pero no la nota, no dupliques la opinión.
+    const last = reviews.getLastRow();
+    const duplicate = last > 1 && reviews.getRange(2, 2, last - 1, 2).getValues()
+      .some(([id, participant]) => id === payload.id && participant === role);
+    if (!duplicate) {
+      if (last === reviews.getMaxRows()) reviews.insertRowsAfter(last, 1);
+      reviews.getRange(last + 1, 1, 1, REVIEWS.HEADERS.length).setValues([[new Date(), payload.id, role,
+        payload.stars, sheetText_(comment), payload.consent ? "SI" : "NO", payload.consent ? "PENDIENTE" : "OCULTA"]]);
+      SpreadsheetApp.flush();
+    }
+    note[flag] = true;
+    saveNote_(sheet, index, note);
+    return { ok: true, submitted: true };
+  });
 }
 
 function prepareTestEnvironment_(sheet) {
@@ -1465,6 +1575,78 @@ function n8nAccountText_(account, samplePayment = false) {
   return samplePayment ? `${SAMPLE_PAYMENT_WARNING}\n\n${details}` : details;
 }
 
+function whatsappShiftMinute_(value) {
+  if (value === "24:00") return 1440;
+  if (!/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)) return NaN;
+  const [hour, minute] = value.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+function matchesWhatsAppShift_(shift, localTime) {
+  const [days, start, end] = shift.map((value) => value.trim().toUpperCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  if (!days && !start && !end) return true;
+  if (!localTime || Boolean(start) !== Boolean(end)) return false;
+  const allowed = !days || days === "TODOS" ? WHATSAPP_SHIFT_DAYS : days.split(/[,;\s]+/);
+  if (allowed.some((day) => !WHATSAPP_SHIFT_DAYS.includes(day))) return false;
+  const [date, time] = localTime.split(" ");
+  const day = new Date(date + "T12:00:00Z").getUTCDay();
+  const minute = whatsappShiftMinute_(time);
+  if (!start) return allowed.includes(WHATSAPP_SHIFT_DAYS[day]);
+  const from = whatsappShiftMinute_(start);
+  const until = whatsappShiftMinute_(end);
+  if (!(from < 1440) || !Number.isFinite(until) || until === from) return false;
+  if (until > from) return allowed.includes(WHATSAPP_SHIFT_DAYS[day]) && minute >= from && minute < until;
+  const startDay = minute < until ? (day + 6) % 7 : day;
+  return allowed.includes(WHATSAPP_SHIFT_DAYS[startDay]) && (minute >= from || minute < until);
+}
+
+function selectWhatsAppAlertDestinations_(book, order, usdTotal) {
+  const sheet = book.getSheetByName(WHATSAPP_ALERT_SHEET);
+  if (!sheet || sheet.getLastRow() === 0) return [];
+  const ruleWidth = WHATSAPP_ALERT_HEADERS.length;
+  const width = Math.min(sheet.getMaxColumns(), ruleWidth + WHATSAPP_SHIFT_HEADERS.length);
+  const range = sheet.getRange(1, 1, sheet.getLastRow(), width);
+  const [headers, ...rules] = range.getValues();
+  if (!WHATSAPP_ALERT_HEADERS.every((value, i) => headers[i] === value)) {
+    throw new Error("Revisa los encabezados de Avisos_WhatsApp.");
+  }
+  const shiftEnabled = WHATSAPP_SHIFT_HEADERS.every((value, i) => headers[ruleWidth + i] === value);
+  if (!shiftEnabled && headers.slice(ruleWidth).some(Boolean)) {
+    throw new Error("Revisa los encabezados de turnos en Avisos_WhatsApp.");
+  }
+  const display = shiftEnabled ? range.getDisplayValues() : [];
+  const date = new Date(order.date);
+  const localTime = shiftEnabled && Number.isFinite(date.getTime())
+    ? Utilities.formatDate(date, WHATSAPP_SHIFT_ZONE, "yyyy-MM-dd HH:mm") : "";
+  const destinations = new Set();
+  let winningPriority = Infinity;
+  for (const [index, row] of rules.entries()) {
+    const [active, priority, , rawPhone, origin, destination, payment, basis, minimum, maximum] = row;
+    if (active !== "SI" || !Number.isInteger(priority) || priority < 1 || priority > winningPriority) continue;
+    const phone = String(rawPhone).trim();
+    if (!/^\+?[\d\s().-]+$/.test(phone)) continue;
+    const digits = phone.replace(/\D/g, "");
+    if (!/^[1-9]\d{6,14}$/.test(digits) || digits === N8N_NOTIFICATION.OPERATOR_WHATSAPP) continue;
+    if ((origin !== "" && origin !== "TODAS" && origin !== order.originCurrency) ||
+        (destination !== "" && destination !== "TODAS" && destination !== order.destinationCurrency) ||
+        (String(payment).trim() && String(payment).trim() !== order.originBank)) continue;
+    const amount = basis === "USD_EQUIV" ? usdTotal :
+      basis === "MONEDA_ORIGEN" || basis === "" ? order.totalDue : NaN;
+    const min = minimum === "" ? 0 : minimum;
+    const max = maximum === "" ? Infinity : maximum;
+    if (!Number.isFinite(amount) || !Number.isFinite(min) || min < 0 ||
+        (maximum !== "" && !Number.isFinite(max)) || max < min || amount < min || amount > max) continue;
+    if (shiftEnabled && !matchesWhatsAppShift_(display[index + 1].slice(ruleWidth), localTime)) continue;
+    if (priority < winningPriority) {
+      destinations.clear();
+      winningPriority = priority;
+    }
+    destinations.add(digits);
+  }
+  return [...destinations];
+}
+
 function buildN8nNotification_(order, note) {
   const token = note.whatsappNotification?.token;
   const whatsapp = String(order.senderPhone || "").replace(/\D/g, "");
@@ -1475,7 +1657,9 @@ function buildN8nNotification_(order, note) {
     event: "SOLICITUD_CREADA",
     id: order.id,
     cliente: { nombre: order.senderName, whatsapp },
-    operador: { whatsapp: N8N_NOTIFICATION.OPERATOR_WHATSAPP },
+    operador: { whatsapp: N8N_NOTIFICATION.OPERATOR_WHATSAPP,
+      ...(Array.isArray(note.whatsappNotification.alertDestinations)
+        ? { avisos: note.whatsappNotification.alertDestinations } : {}) },
     operacion: {
       montoEnvio: money_(order.originAmount, order.originCurrency),
       montoRecibe: money_(order.destinationAmount, order.destinationCurrency),
@@ -1581,6 +1765,8 @@ function procesarNotificacionesWhatsapp() {
         notification.skippedAt = new Date().toISOString();
         delete notification.token;
         delete notification.retryAt;
+        delete notification.alertUsd;
+        delete notification.alertDestinations;
         saveNote_(sheet, i + 2, note);
         continue;
       }
@@ -1603,6 +1789,16 @@ function procesarNotificacionesWhatsapp() {
       try {
         const order = readOrder_(sheet, index);
         if (order.id !== id) throw new Error("La fila cambió durante el envío.");
+        if (Number.isFinite(notification.alertUsd) && !note.samplePayment && !Array.isArray(notification.alertDestinations)) {
+          try {
+            notification.alertDestinations = selectWhatsAppAlertDestinations_(sheet.getParent(), order, notification.alertUsd);
+          } catch {
+            notification.alertDestinations = [];
+            saveServerIncident_(sheet.getParent(), "N8N_ALERT_RULES_ERROR", "revision");
+          }
+          saveNote_(sheet, index, note);
+          SpreadsheetApp.flush();
+        }
         const accepted = sendN8nNotification_(sheet.getParent(), order, note, configuration);
         notification.attempts = Number(notification.attempts || 0) + 1;
         if (accepted) {
@@ -1610,6 +1806,8 @@ function procesarNotificacionesWhatsapp() {
           notification.acceptedAt = new Date().toISOString();
           delete notification.token;
           delete notification.retryAt;
+          delete notification.alertUsd;
+          delete notification.alertDestinations;
         } else {
           notification.retryAt = Date.now() + Math.min(N8N_NOTIFICATION.RETRY_MAX_MS,
             N8N_NOTIFICATION.RETRY_BASE_MS * 2 ** Math.min(notification.attempts - 1, 6));
@@ -1721,6 +1919,9 @@ function publicOrder_(order, note, authorized, operatorWhatsapp = "") {
     destinatarioBanco: order.recipientBank,
     ...(operatorWhatsapp ? { operatorWhatsapp } : {}),
     ...(note.samplePayment ? { pruebaPago: true } : {}),
+    ...(order.status === STATUSES[2] && !note.samplePayment ? {
+      senderReviewed: Boolean(note.senderReviewed), recipientReviewed: Boolean(note.recipientReviewed)
+    } : {}),
     ...(order.status === STATUSES[0] ? { depositAccount: note.depositAccount ?? null } : {}),
     ...(note.receiptTokenHash ? {
       comprobanteHabilitado: true, comprobanteRecibido: Boolean(note.receiptUrl), comprobanteFormato: 2

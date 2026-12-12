@@ -4,7 +4,17 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.10.4** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://diego-poblete.github.io/transferenciaswebmobile/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.12.1** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
+
+### Reseñas de clientes
+
+1. Abre la [portada de demostración](https://transferenciaswebmobile.pages.dev/?preview=acceso) para ver el carrusel con ejemplos identificados. Prueba **Pausar**, **Reanudar** y **Leer reseñas**. Puedes simular el envío de una opinión como [remitente](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada) o [destinatario](https://transferenciaswebmobile.pages.dev/?preview=resena-destinatario). Estas vistas no escriben en Google Sheets.
+2. En un envío real, al llegar a **3 - Transferencia enviada**, abre el seguimiento privado o pulsa **Actualizar estado**. La página visible también comprueba el cierre una vez por minuto hasta 15 veces, sin interrumpir la carga de un archivo. El remitente puede dejar de 1 a 5 estrellas y un comentario de hasta 240 caracteres. Si cierra la ventana, puede usar **Dejar una reseña**.
+3. En **Tu experiencia**, pulsa **Crear invitación al destinatario** y luego **Compartir invitación** o **Copiar invitación**. Envía ese enlace exclusivamente a la persona que recibió el dinero. No compartas el enlace de seguimiento. Quien tenga la invitación puede opinar una sola vez, sin ver el envío. El enlace dura siete días y crear otro invalida el anterior. No se comprueba la identidad del destinatario ni se envía un mensaje automático.
+4. En [Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403), revisa **E · Comentario**. Si **F · Autoriza publicación** dice **NO**, el comentario se conserva como privado. No edites el consentimiento. Si dice **SI**, comienza en **PENDIENTE**. Comprueba que no contenga nombres, teléfonos, datos bancarios ni información personal. Aplica el mismo criterio a opiniones positivas y negativas.
+5. Cambia únicamente **G · Estado** a **PUBLICADA** y vuelve a cargar la portada sin sesión para comprobarla. Elige **OCULTA** para retirarla. No hace falta volver a implementar el código. La portada muestra las 30 reseñas publicables más recientes por orden de registro y su promedio. Muestra solo el rol, las estrellas y el comentario. Con una sola reseña la tarjeta queda fija. Con dos o más se activa el desplazamiento.
+
+Para otra planilla, **instalarTriggers** prepara la pestaña si falta. La primera opinión también puede crearla. El ID de solicitud en B es interno. Mantén el acceso a la planilla restringido al equipo autorizado.
 
 ### Cambia las cuentas de pago y la comisión
 
@@ -15,7 +25,7 @@ Edita las reglas de **Cuentas_Pago** y la fila **COMISION** de **Configuracion**
 1. En **Base de Datos Transferencias**, abre **Extensiones → Apps Script**. Reemplaza el contenido con el [Code.gs](Code.gs) de esta versión y guarda.
 2. Ejecuta **instalarTriggers** desde la cuenta administradora. Regresa a la planilla y recarga. Comprueba que aparece el menú **Pruebas Express**.
 3. En Apps Script, ve a **Implementar → Administrar implementaciones → Editar → Nueva versión → Implementar**. Conserva el mismo `/exec`.
-4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.12.10.3"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`. El valor `pilotActive` indica si está activado el piloto.
+4. Abre el `/exec?health=1`. La respuesta esperada incluye `ok: true`, `version: "2026.12.12.1"` y las comprobaciones `solicitudes`, `configuracion`, `pruebas`, `demo` e `incidentes` en `true`. El valor `pilotActive` indica si está activado el piloto.
 5. Ejecuta las filas de prueba después de activar la API. [Implementaciones de Apps Script](https://developers.google.com/apps-script/concepts/deployments)
 
 ## Activa las notificaciones automáticas de WhatsApp con n8n
@@ -31,9 +41,9 @@ Edita las reglas de **Cuentas_Pago** y la fila **COMISION** de **Configuracion**
 
 El flujo de n8n debe evitar duplicados por `id`: si una respuesta se pierde después de iniciar el flujo, el reintento legítimo puede volver a entregar `SOLICITUD_CREADA`. Mantén restringido el acceso a las ejecuciones de n8n, que contienen datos del cliente y el enlace privado de seguimiento. [Propiedades del script](https://developers.google.com/apps-script/reference/properties/properties-service) · [Tiempo máximo de UrlFetchApp](https://developers.google.com/apps-script/reference/url-fetch/url-fetch-app) · [Activadores programados](https://developers.google.com/apps-script/guides/triggers/installable)
 
-## Mensajes claramente identificados como pruebas
+## Mensajes oficiales en producción
 
-Los correos y enlaces manuales nuevos salen con aviso de prueba hasta la fecha de lanzamiento. Cuando las cuentas estén verificadas y el flujo haya pasado QA, configura la propiedad del script `TRANSFERENCIAS_OFFICIAL_FROM_UTC` con la fecha acordada en formato UTC `AAAA-MM-DDTHH:mm:ssZ`. A partir de esa fecha se usan las plantillas oficiales de Apps Script y el activador omite los avisos pendientes de solicitudes anteriores a ese corte. Los mensajes y enlaces ya generados conservan su texto.
+La propiedad del script `TRANSFERENCIAS_OFFICIAL_FROM_UTC` guarda el inicio del modo oficial en formato UTC `AAAA-MM-DDTHH:mm:ssZ`. La API debe indicar `officialNotices: true` en `/exec?health=1`. Desde el corte, los correos y enlaces manuales nuevos usan las plantillas oficiales. El activador omite los WhatsApp pendientes de solicitudes anteriores al corte. Los mensajes y enlaces ya generados conservan su texto.
 
 **WhatsApp automático.** En el nodo **3. Armar Mensajes WhatsApp** del flujo publicado, actualiza solo `mensaje_cliente` y `mensaje_operador` con los bloques de esta guía cuando llegue el corte. Conserva los nodos de autenticación, los destinos y las credenciales del flujo alojado. El mensaje al cliente toma el total, el importe de destino y los datos de `operacion.cuentaPago`. Esa cuenta es la misma copia guardada al registrar la orden y mostrada en el seguimiento. Si no se asignó una cuenta, el mensaje pide confirmar las instrucciones con el operador antes de transferir.
 
@@ -96,6 +106,33 @@ Si usas el JSON corregido exportado de n8n, esa validación ya viene incluida, a
 Para importar el JSON corregido en n8n: primero exporta una copia del flujo activo desde su menú; luego importa el archivo corregido y verifica que se ven los 9 nodos, ambas ramas del nodo 2 y las URL de Evolution de los nodos 5 y 7. Guarda y publica el flujo actualizado. Si la importación crea **otro** flujo, deja publicado solo uno con la ruta `transferencias-solicitud`: desactiva el anterior antes de publicar el nuevo. En **Apps Script → Propiedades del script**, conserva la URL HTTPS del webhook de producción y el mismo secreto que valida el nodo 2. No hace falta modificar `app.js` ni publicar la web para cambiar este flujo.
 
 [Ejecuciones manuales y de producción de n8n](https://docs.n8n.io/build/understand-workflows/understand-executions/types-of-executions) · [Datos de prueba fijados en n8n](https://docs.n8n.io/build/work-with-data/pin-and-mock-data)
+
+### Envía avisos internos a teléfonos personales
+
+**Avisos_WhatsApp** controla los destinos del aviso interno. Cada fila tiene un teléfono. En **D · WhatsApp destino**, escribe el número personal con indicativo internacional. Debe ser distinto del número desde el que envía la instancia de Evolution API. Completa las condiciones de la fila y cambia **A · Activa** de `NO` a `SI`.
+
+- **B · Prioridad** admite enteros desde 1. El número más bajo gana. Usa la misma prioridad para enviar a varios teléfonos cuando coincidan y una prioridad mayor para una regla general.
+- **E a G** permiten filtrar por moneda de origen, moneda de destino o medio de pago. Usa `TODAS` para cualquier moneda y deja vacío el medio si aplica a todos.
+- **H a J** comparan el **total a pagar**, con el cargo incluido. `MONEDA_ORIGEN` usa la moneda enviada y `USD_EQUIV` usa el equivalente en dólares guardado al cotizar. Los dos límites se incluyen. Mínimo vacío equivale a cero y máximo vacío deja el tramo abierto.
+- **K a M** definen el turno en horario de Caracas. Para oficina, usa prioridad `1`, días `LUN,MAR,MIE,JUE,VIE` y horas `09:00` a `18:00`. Para el resto de la semana, usa prioridad `99` con los días y las horas vacíos. El primer límite se incluye y el fin se excluye. Un turno `VIE` de `22:00` a `06:00` termina el sábado a las 06:00. Si cambias los horarios, se evalúan con la hora de creación de cada solicitud.
+- Los turnos y la coincidencia entre el cliente y un destinatario interno requieren Apps Script `2026.12.11.3` y la rama publicada de n8n. Las reglas se leen antes del primer intento y conservan sus destinatarios si Apps Script reintenta. La prueba de cuentas de muestra queda fuera de los avisos internos. En el formulario normal, un mismo teléfono puede recibir la confirmación como cliente y el aviso interno si su fila está activa. El número corporativo emisor queda excluido de los avisos internos.
+
+**Configura n8n una vez**
+
+1. Exporta la versión publicada del flujo **Transferencias Express - Nueva Solicitud WhatsApp**. Mantén la ruta del webhook y la rama que envía al cliente.
+2. Añade un nodo **Code** llamado **Preparar avisos internos** en modo **Run Once for All Items** y pega [n8n-avisos-operador.js](scripts/n8n-avisos-operador.js). Conéctalo a la salida de **Confirmar recepción del webhook**, en paralelo a la notificación al cliente. Esa salida conserva el evento original.
+3. Conecta **Preparar avisos internos → Pausa entre envíos → Avisar al Operador Principal**. Retira el enlace del envío al cliente a esa pausa. El nodo de aviso conserva URL, instancia y autenticación. En **JSON Body → Expression**, usa `{{ JSON.stringify($json) }}`. Configura ambos nodos HTTP con **On Error → Continue (using error output)** para poder revisar sus errores por separado en la ejecución. Puedes configurar **Batch Items = 1** y **Batch Interval = 2000 ms** en el nodo de aviso si activas varios teléfonos.
+4. Conserva el activador existente de Apps Script, **procesarNotificacionesWhatsapp**. Comprueba que `/exec?health=1` muestre `2026.12.11.3` o una versión posterior. Si aún muestra una versión anterior, publica una nueva versión de la implementación existente. Publica el flujo actualizado de n8n.
+5. Activa primero una regla para un número que controles. En la próxima solicitud controlada verifica el código en **n8n → Executions** y la notificación en el teléfono personal. La aceptación HTTP del webhook y el sonido del dispositivo se comprueban por separado.
+
+Cuando la integración esté activa, cambia los teléfonos y condiciones directamente en Sheets. Cada aviso contiene únicamente la marca y el código. Solo se envía una vez por teléfono dentro de cada ejecución de n8n. Si un problema de red hace que Apps Script reentregue el evento, la regla de deduplicación por solicitud en n8n sigue siendo necesaria.
+
+## Dominio propio y preparación de campañas
+
+1. Registra el dominio elegido a nombre de la empresa. En **Cloudflare → Workers & Pages → transferenciaswebmobile → Custom domains**, agrega `www.transferenciasexpress.com` o el nombre definitivo. Agrega primero el dominio al proyecto y sigue las instrucciones DNS de Cloudflare. Conecta también el dominio raíz y redirígelo a la dirección oficial. Espera a que el dominio y el certificado aparezcan activos. [Dominios de Pages](https://developers.cloudflare.com/pages/configuration/custom-domains/) · [Certificados HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/)
+2. En **Supabase → Auth → URL Configuration**, cambia **Site URL** y autoriza las rutas de entrada y recuperación del dominio nuevo. Cambia `CONFIG.PUBLIC_URL` en `Code.gs` para los enlaces de WhatsApp y correo. Comprueba el registro, la recuperación, el seguimiento privado, los comprobantes y el voucher. Configura la redirección del dominio anterior con ruta y parámetros conservados y prueba los enlaces privados que ya se enviaron, incluido el fragmento `#comprobante`. Los borradores y sesiones guardados en el navegador pertenecen al dominio donde se crearon. [Redirecciones de Supabase](https://supabase.com/docs/guides/auth/redirect-urls) · [Redirección de Pages](https://developers.cloudflare.com/pages/how-to/redirect-to-custom-domain/)
+3. Publica una página de destino con cotización accesible, identidad comercial, domicilio físico, soporte, privacidad y términos del servicio. Muestra los cargos aplicables de forma visible antes de pedir datos, junto con la tasa, el total y lo que recibirá el destinatario. Mantén el seguimiento privado y revisa que los eventos publicitarios omitan teléfonos, documentos, datos bancarios, comprobantes y enlaces privados. [Avisos exigidos por Google Ads](https://support.google.com/adspolicy/answer/15187149?hl=es-419) · [Requisitos del destino de Google Ads](https://support.google.com/adspolicy/answer/6368661?hl=es)
+4. Confirma con el equipo responsable los países habilitados y los registros o autorizaciones de remesas que correspondan. Completa las verificaciones que pidan Google Ads y Meta para el país segmentado y selecciona la categoría especial en Meta cuando corresponda. Usa la URL oficial en los anuncios y verifica desde móvil que la página abre con HTTPS y presenta las mismas condiciones que el anuncio. [Verificación financiera por ubicación de Google](https://support.google.com/adspolicy/answer/12390454?hl=es) · [Revisión de anuncios de Meta](https://business-auth.facebook.com/business/ads/review-policy-guidelines) · [Sujetos obligados en Chile](https://www.uaf.cl/es-cl/sujetos-obligados/sector-privado/quienes-deben-reportar)
 
 ## Ejecuta solicitudes ficticias
 

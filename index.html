@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.10.4">
-  <script defer src="auth.js?v=2026.12.10.4"></script>
-  <script defer src="app.js?v=2026.12.10.4"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.12.1">
+  <script defer src="auth.js?v=2026.12.12.1"></script>
+  <script defer src="app.js?v=2026.12.12.1"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -65,6 +65,18 @@
           <button id="confirm-account-email" class="button btn-amber-glow" type="button" hidden>Verificar enlace de correo</button>
           <button id="continue-guest-btn" class="button button-secondary btn-glass-secondary min-h-[48px]" type="button">Continuar como invitado</button>
         </div>
+        <section id="customer-reviews" aria-labelledby="reviews-heading" hidden>
+          <div class="reviews-heading">
+            <div>
+              <h2 id="reviews-heading">Reseñas de clientes</h2>
+              <p id="reviews-summary" class="account-help"></p>
+            </div>
+            <button class="button btn-glass-secondary" id="reviews-motion" type="button" aria-controls="reviews-rail" hidden>Pausar</button>
+          </div>
+          <p id="reviews-empty" class="card glass-surface account-help" hidden>Cuando completes una transferencia, podrás contar cómo te fue. Aquí verás las primeras reseñas autorizadas.</p>
+          <div id="reviews-rail" class="reviews-rail" role="region" aria-label="Reseñas publicadas. Desliza para leer más" tabindex="0" hidden></div>
+          <button id="reviews-read" class="button btn-glass-secondary account-wide" type="button" aria-haspopup="dialog" hidden>Leer reseñas</button>
+        </section>
       </section>
       <p id="startup-status" class="profile-status startup-status" role="status" hidden>Conectando…</p>
       <p id="sample-payment-notice" class="glass-toast wizard-message" role="status" hidden>Prueba de cuentas de pago. Usa USD y Transferencia bancaria. No realices pagos.</p>
@@ -262,6 +274,42 @@
           </div>
         </div>
       </form>
+      <dialog id="reviews-list" class="glass-modal account-modal" aria-labelledby="reviews-list-title">
+        <div class="account-dialog-header">
+          <h2 id="reviews-list-title">Reseñas de clientes</h2>
+          <button type="button" class="button glass-close btn-glass-secondary" data-close-dialog aria-label="Cerrar reseñas">×</button>
+        </div>
+        <p class="account-help">Opiniones de quienes enviaron o recibieron dinero. Publicamos con permiso y revisamos los comentarios para proteger los datos personales.</p>
+        <div class="field-stack" id="reviews-cards"></div>
+      </dialog>
+      <dialog id="feedback-dialog" class="glass-modal account-modal" aria-labelledby="feedback-title" aria-describedby="feedback-intro">
+        <div class="account-dialog-header">
+          <h2 id="feedback-title" tabindex="-1" autofocus>¿Cómo te fue?</h2>
+          <button type="button" class="button glass-close btn-glass-secondary" data-close-dialog aria-label="Cerrar reseña">×</button>
+        </div>
+        <p class="account-help" id="feedback-intro"></p>
+        <form id="feedback-form" class="field-stack" autocomplete="off" hidden>
+          <fieldset class="feedback-rating">
+            <legend class="field">Califica tu experiencia</legend>
+            <div id="feedback-stars">
+              <label><input type="radio" name="rating" value="1" aria-label="1 estrella" required><span aria-hidden="true">★</span></label>
+              <label><input type="radio" name="rating" value="2" aria-label="2 estrellas"><span aria-hidden="true">★</span></label>
+              <label><input type="radio" name="rating" value="3" aria-label="3 estrellas"><span aria-hidden="true">★</span></label>
+              <label><input type="radio" name="rating" value="4" aria-label="4 estrellas"><span aria-hidden="true">★</span></label>
+              <label><input type="radio" name="rating" value="5" aria-label="5 estrellas"><span aria-hidden="true">★</span></label>
+            </div>
+          </fieldset>
+          <label class="field">Tu comentario
+            <textarea id="feedback-text" class="glass-input" maxlength="240" required aria-describedby="feedback-privacy" placeholder="¿Qué te gustó o qué podríamos mejorar?"></textarea>
+          </label>
+          <p class="account-help" id="feedback-privacy">Máximo 240 caracteres. Evita nombres, teléfonos, correos, cuentas y códigos de solicitud.</p>
+          <label class="account-check"><input type="checkbox" id="feedback-consent">Autorizo que se publiquen mi calificación y mi comentario sin mi nombre en la portada.</label>
+          <button id="feedback-submit" class="button btn-amber-glow" type="submit">Enviar comentario privado</button>
+        </form>
+        <p id="feedback-status" class="profile-status" role="status"></p>
+        <button id="feedback-retry" type="button" class="button btn-amber-glow account-wide" hidden>Volver a intentar</button>
+        <button id="feedback-dismiss" type="button" class="button btn-glass-secondary account-wide" data-close-dialog>Ahora no</button>
+      </dialog>
       <dialog id="login-modal" class="glass-modal account-modal" aria-labelledby="login-title">
         <div class="account-dialog-header">
           <h2 id="login-title">Iniciar sesión</h2>
@@ -511,6 +559,21 @@
             </div>
             <button id="download-voucher" type="button" class="button btn-glass-secondary min-h-[48px] voucher-button" hidden>Descargar voucher (PDF)</button>
             <p id="voucher-message" class="tracking-message" role="status" hidden></p>
+            <section id="feedback-actions" class="card glass-surface field-stack" aria-labelledby="feedback-heading" hidden>
+              <h2 id="feedback-heading">Tu experiencia</h2>
+              <button type="button" id="feedback-open" class="button btn-amber-glow" aria-haspopup="dialog">Dejar una reseña</button>
+              <p class="account-help" id="feedback-thanks" hidden>Ya recibimos tu comentario. ¡Gracias!</p>
+              <div id="feedback-invite-panel">
+                <p class="account-help">Invita a quien recibió el dinero a dejar su propia opinión. El enlace solo permite opinar y dura 7 días. Crear otro reemplaza el anterior.</p>
+                <button type="button" class="button btn-glass-secondary account-wide" id="feedback-invite">Crear invitación al destinatario</button>
+                <div id="feedback-sharing" hidden>
+                  <label class="field">Enlace para opinar<input id="feedback-link" class="glass-input" type="text" readonly></label>
+                  <button type="button" class="button btn-glass-secondary account-wide" id="feedback-share">Compartir invitación</button>
+                  <button type="button" class="button btn-glass-secondary account-wide" id="feedback-copy">Copiar invitación</button>
+                </div>
+                <p class="profile-status" id="feedback-invite-status" role="status"></p>
+              </div>
+            </section>
           </div>
         </div>
         <div class="action-bar tracking-bar sticky bottom-0 z-30">
@@ -602,7 +665,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.12.10.4</footer>
+    <footer class="site-version">Versión web 2026.12.12.1</footer>
   </div>
 </body>
 </html>

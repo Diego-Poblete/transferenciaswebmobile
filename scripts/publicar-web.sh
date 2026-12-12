@@ -31,7 +31,7 @@ paths=(
   README_AUTH.md README_PILOTO.md supabase_schema.sql supabase_pilot.sql
   Code.gs TasasBinance.gs AGENTS.md README.md DESIGN_SYSTEM.md OPERACION.md CHANGELOG.md
   tests/operaciones.mjs .github/workflows/operaciones.yml
-  .gitignore .vscode/tasks.json scripts/publicar-web.sh
+  .gitignore .vscode/tasks.json scripts/publicar-web.sh scripts/n8n-avisos-operador.js
 )
 exclude=()
 files=()

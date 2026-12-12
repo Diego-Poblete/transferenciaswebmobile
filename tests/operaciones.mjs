@@ -7,6 +7,20 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf
 const backend = read("Code.gs");
 const frontend = read("app.js");
 const auth = read("auth.js");
+{
+  const prepareAvisos = new Function("$input", read("scripts/n8n-avisos-operador.js"));
+  const body = {
+    event: "SOLICITUD_CREADA", id: "TRF-20261211-0001",
+    cliente: { whatsapp: "15550001000", nombre: "No incluir este dato" },
+    operador: { whatsapp: "15550001001", avisos: ["15550001002", "15550001002", "15550001001", "15550001000", "invalid"] },
+    operacion: { trackingUrl: "privado" }
+  };
+  const execute = (payload) => prepareAvisos({ first: () => ({ json: { body: payload } }) });
+  assert.deepEqual(execute(body), ["15550001002", "15550001000"].map((number) => ({
+    json: { number, text: "Transferencias Express · Nueva solicitud TRF-20261211-0001" }
+  })));
+  assert.deepEqual(execute({ ...body, operador: { whatsapp: body.operador.whatsapp } }), []);
+}
 // El correo puede abrirse en otra pestaña del mismo navegador.
 {
   const createStorage = () => {
@@ -83,8 +97,9 @@ const localDateParts = (date, timeZone) => Object.fromEntries(new Intl.DateTimeF
   timeZoneName: "longOffset"
 }).formatToParts(date).map(({ type, value }) => [type, value]));
 const formatPilotDate = (date, timeZone, pattern) => {
-  if (pattern !== "yyyy-MM-dd HH" && pattern !== "dd/MM/yyyy HH:mm Z") return "2026-11-28";
+  if (!["yyyy-MM-dd HH", "yyyy-MM-dd HH:mm", "dd/MM/yyyy HH:mm Z"].includes(pattern)) return "2026-11-28";
   const { year, month, day, hour, minute, timeZoneName } = localDateParts(date, timeZone);
+  if (pattern === "yyyy-MM-dd HH:mm") return `${year}-${month}-${day} ${hour}:${minute}`;
   return pattern === "yyyy-MM-dd HH" ? `${year}-${month}-${day} ${hour}` :
     `${day}/${month}/${year} ${hour}:${minute} ${timeZoneName.slice(3).replace(":", "")}`;
 };
@@ -403,6 +418,72 @@ new vm.Script(backend + `
   assert.equal(post(lookup).destinatarioNombre, order.recipientName);
   assert.equal(doGet({ parameter: { id: order.id, depositToken: token } }).destinatarioBanco, order.recipientBank);
 
+  // El permiso del destinatario solo autoriza opinar, nunca consultar el envío.
+  {
+    const rows = [REVIEWS.HEADERS];
+    const reviews = makeSheet(rows);
+    const range = reviews.getRange;
+    reviews.getMaxRows = () => 1000;
+    reviews.getRange = (row, column, height = 1, width = 1) => ({
+      ...range(row, column, height, width),
+      getFormulas: () => rows.slice(row - 1, row - 1 + height).map(() => Array(width).fill("")),
+      setValues: ([data]) => { rows[row - 1] = data; }
+    });
+    sheets.set(REVIEWS.SHEET, reviews);
+    const list = () => post({ action: "listReviews" }).reviews;
+    const invite = { ...lookup, action: "inviteReview" };
+    const sender = { ...lookup, action: "submitReview", comment: "Todo claro.", stars: 4, consent: false };
+    assert.equal(list().length, 0);
+    assert.equal(post({ ...sender, receiptToken: "" }).ok, false);
+    assert.equal(post({ ...sender, receiptToken: "b".repeat(32) }).ok, false);
+    order.status = STATUSES[1];
+    assert.equal(post(invite).ok, false);
+    assert.equal(post(sender).ok, false);
+    order.status = STATUSES[2];
+    note.samplePayment = true;
+    assert.equal(post(sender).ok, false);
+    delete note.samplePayment;
+    for (const comment of [" ", "x".repeat(241), "=FORMULA()", order.id, "www.example.test", "+56 9 1234 5678", "a@example.test"]) {
+      assert.equal(post({ ...sender, comment }).code, "INVALID_REVIEW");
+    }
+    assert.equal(post({ ...sender, consent: "SI" }).ok, false);
+    assert.equal(post({ ...sender, stars: 0 }).ok, false);
+    assert.equal(post({ ...sender, stars: 4.5 }).ok, false);
+    assert.equal(post(sender).submitted, true);
+    assert.equal(post(lookup).senderReviewed, true);
+    delete note.senderReviewed;
+    assert.equal(post({ ...sender, consent: true }).submitted, true);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[1][5], "NO");
+    assert.equal(rows[1][6], "OCULTA");
+    rows[1][6] = "PUBLICADA";
+    assert.equal(list().length, 0);
+    const { invitation } = post(invite);
+    const recipient = { id: order.id, invitation, action: "checkReview" };
+    assert.equal(post(recipient).submitted, false);
+    assert.equal(post({ ...recipient, receiptToken: token }).ok, false);
+    assert.equal(post({ ...recipient, action: "inviteReview" }).ok, false);
+    assert.equal(post({ ...lookup, receiptToken: invitation }).ok, false);
+    assert.equal(post({ ...recipient, id: otherId }).ok, false);
+    const until = note.recipientInvite.expiresAt;
+    note.recipientInvite.expiresAt = Date.now() - 1;
+    assert.equal(post(recipient).ok, false);
+    note.recipientInvite.expiresAt = until;
+    const rating = { ...recipient, action: "submitReview", comment: "Me atendieron bien.", consent: true, stars: 3 };
+    assert.equal(post(rating).submitted, true);
+    assert.equal(post(rating).submitted, true);
+    assert.equal(post(invite).ok, false);
+    assert.equal(post(lookup).recipientReviewed, true);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[2][6], "PENDIENTE");
+    assert.equal(list().length, 0);
+    rows[2][6] = "PUBLICADA";
+    assert.deepEqual(list(), [{ role: "Destinatario", stars: 3, comment: rating.comment }]);
+    rows[2][6] = "OCULTA";
+    assert.equal(list().length, 0);
+    sheets.delete(REVIEWS.SHEET);
+  }
+
   const mail = [];
   const GmailApp = { sendEmail: (...message) => mail.push(message) };
   sendInitialTracking_(getSheet_(), 2, order, note, token);
@@ -447,6 +528,13 @@ new vm.Script(backend + `
   assert.ok(pilotWhatsapp.every((message) => message.startsWith("🧪 *PRUEBA · NO ES UNA TRANSFERENCIA REAL*")));
   assert.ok(pilotWhatsapp[0].includes("Hola Remitente, recibimos tu solicitud."));
   assert.ok(pilotWhatsapp[1].includes("¡Hola Remitente!"));
+  props.setProperty(CONFIG.OFFICIAL_FROM_PROPERTY, "2026-12-11T00:00:00Z");
+  mail.length = 0;
+  sendInitialTracking_(getSheet_(), 2, order, {}, token);
+  assert.match(mail[0][1], /^Recibimos tu solicitud/);
+  assert.ok(!mail[0][2].includes("NO ES UNA TRANSFERENCIA REAL") && !mail[0][3].htmlBody.includes("NO ES UNA TRANSFERENCIA REAL"));
+  assert.ok(mail[0][2].includes("Total a pagar") && mail[0][2].includes("#comprobante=" + token));
+  props.deleteProperty(CONFIG.OFFICIAL_FROM_PROPERTY);
   mail.length = 0;
   const failedNote = {};
   const originalSend = GmailApp.sendEmail;
@@ -635,6 +723,38 @@ new vm.Script(backend + `
   assert.equal(webhookPayload.operacion.trackingUrl,
     "https://transferenciaswebmobile.pages.dev/?id=" + webhookId + "#comprobante=" + token);
   assert.equal(buildN8nNotification_(webhookOrder, { whatsappNotification: { token } }).operacion.cuentaPago, "");
+
+  const alertOrder = { ...webhookOrder, originCurrency: "USD", destinationCurrency: "VES", originBank: "Zelle", totalDue: 100 };
+  sheets.set(WHATSAPP_ALERT_SHEET, makeSheet([WHATSAPP_ALERT_HEADERS,
+    ["SI", 99, "General", "15550001003", "TODAS", "", "", "MONEDA_ORIGEN", "", ""],
+    ["SI", 1, "Operador", N8N_NOTIFICATION.OPERATOR_WHATSAPP, "", "", "", "", "", ""],
+    ["SI", 2, "Cliente también recibe el aviso", alertOrder.senderPhone, "USD", "VES", "Zelle", "USD_EQUIV", 100, 200],
+    ["NO", 1, "Inactivo", "15550001004", "", "", "", "", "", ""],
+    ["SI", 2, "Turno A", "+1 (555) 000-1001", "USD", "VES", "Zelle", "USD_EQUIV", 100, 200],
+    ["SI", 2, "Turno B", "15550001002", "USD", "VES", "Zelle", "MONEDA_ORIGEN", 100, 100],
+    ["SI", 2, "Duplicado", "15550001001", "USD", "VES", "", "USD_EQUIV", 100, ""]
+  ]));
+  const alerts = selectWhatsAppAlertDestinations_(book, alertOrder, 100);
+  assert.deepEqual(alerts, ["56912345678", "15550001001", "15550001002"]);
+  assert.deepEqual(selectWhatsAppAlertDestinations_(book, { ...alertOrder, totalDue: 99.99 }, 99.99), ["15550001003"]);
+  assert.deepEqual(selectWhatsAppAlertDestinations_(book, { ...alertOrder, destinationCurrency: "CLP" }, 100), ["15550001003"]);
+  assert.deepEqual(buildN8nNotification_(alertOrder, { whatsappNotification: { token, alertDestinations: alerts } }).operador.avisos,
+    alerts);
+  sheets.set(WHATSAPP_ALERT_SHEET, makeSheet([[...WHATSAPP_ALERT_HEADERS, ...WHATSAPP_SHIFT_HEADERS],
+    ["SI", 1, "Oficina", "15550001001", "", "", "", "", "", "", "LUN,MAR,MIÉ,JUE,VIE", "09:00", "18:00"],
+    ["SI", 2, "Noche viernes", "15550001002", "", "", "", "", "", "", "VIE", "22:00", "06:00"],
+    ["SI", 99, "Respaldo", "15550001003", "", "", "", "", "", "", "", "", ""]
+  ]));
+  const destinationsAt = (date) => selectWhatsAppAlertDestinations_(book, { ...alertOrder, date: new Date(date) }, 100);
+  assert.deepEqual(destinationsAt("2026-12-11T12:59:00Z"), ["15550001003"]);
+  assert.deepEqual(destinationsAt("2026-12-11T13:00:00Z"), ["15550001001"]);
+  assert.deepEqual(destinationsAt("2026-12-11T21:59:00Z"), ["15550001001"]);
+  assert.deepEqual(destinationsAt("2026-12-11T22:00:00Z"), ["15550001003"]);
+  assert.deepEqual(destinationsAt("2026-12-12T09:59:00Z"), ["15550001002"]);
+  assert.deepEqual(destinationsAt("2026-12-12T10:00:00Z"), ["15550001003"]);
+  assert.deepEqual(destinationsAt("2026-12-13T15:00:00Z"), ["15550001003"]);
+  assert.equal(matchesWhatsAppShift_(["VIE", "09:00", ""], "2026-12-11 10:00"), false);
+  assert.equal(matchesWhatsAppShift_(["VIE", "12:00", "12:00"], "2026-12-11 12:00"), false);
 
   const sampleAccount = selectPaymentAccount_(sampleSheet, "USD", 100, 100, DEFAULT_PAYMENT_METHOD, "muestra").account;
   const sampleNote = { ...webhookNote, samplePayment: true, depositAccount: sampleAccount };

@@ -64,6 +64,8 @@ La barra inferior `.action-bar.tracking-bar` usa cristal reforzado con `--glass-
 
 `#node-detail-popover` reutiliza `.glass-modal` y aparece sobre la barra con fondo difuminado. El diálogo toma la descripción de `.node-description` y muestra la insignia del estado. Admite toque, Enter y Espacio para abrir, y Entendido, Escape o un toque fuera para cerrar y devolver el foco a la etapa.
 
+Las opiniones de la portada usan `.review-card` sobre `.card.glass-surface`. El carrusel `#reviews-rail` permite deslizar, pausar y leer las tarjetas completas en `#reviews-list`. Las copias visuales se excluyen del árbol accesible. Con movimiento reducido se omiten las copias y el desplazamiento automático. `#feedback-dialog` conserva los cinco controles de selección nativos, foco visible y permiso de publicación opcional, desmarcado al abrir.
+
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
 La portada de acceso presenta las opciones de cuenta y envío como invitado en una `.card.glass-surface`. El registro, el inicio de sesión y la recuperación usan diálogos nativos `.glass-modal`, campos `.glass-input` y mensajes `role="status"`. La vista de prueba abre los mismos diálogos sin conectar con el proveedor de identidad.
