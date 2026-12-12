@@ -235,7 +235,7 @@ h1:focus { outline: none; }
   box-shadow: 0 0 16px -4px var(--amber-glow);
 }
 .progress-track { height: 0.2rem; margin-top: 0.95rem; overflow: hidden; border-radius: var(--radius-pill); background: var(--glass-hover); }
-.progress-fill { width: 33.333%; height: 100%; border-radius: inherit; background: var(--amber-progress); transition: width var(--panel-duration) var(--ease-spring); }
+.progress-fill { height: 100%; border-radius: inherit; background: var(--amber-progress); transform-origin: left; transform: scaleX(.33333); transition: transform var(--panel-duration) var(--ease-spring); }
 
 .wizard-panel.is-entering { animation: panel-in var(--panel-duration) var(--ease-spring) both; }
 @keyframes panel-in {
@@ -758,13 +758,13 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   box-shadow: var(--emerald-shadow);
 }
 .success-banner p span { display: block; margin-top: 0.15rem; font-size: 0.875rem; }
-.success-banner.is-celebrating { animation: celebrationEnter var(--node-pop-duration) var(--ease-spring) both; }
+.success-banner.is-celebrating { overflow: hidden; animation: celebrationEnter var(--node-pop-duration) var(--ease-spring) both; }
 .success-banner.is-celebrating::before {
   position: absolute;
   z-index: -1;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(115deg, var(--clear) 28%, var(--glass-highlight) 50%, var(--clear) 72%) 100% 0 / 300% 100%;
+  background: linear-gradient(115deg, var(--clear) 28%, var(--glass-highlight) 50%, var(--clear) 72%);
   animation: celebrationShimmer var(--shimmer-duration) var(--ease-spring) both;
   content: "";
   pointer-events: none;
@@ -777,13 +777,13 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .success-banner.is-celebrating .success-check::after { animation-delay: 180ms; }
 @keyframes celebrationEnter {
   from { transform: scale(0.94); }
-  60% { transform: scale(1.02); box-shadow: 0 0 20px var(--amber-ring); }
+  60% { transform: scale(1.02); }
   to { transform: scale(1); }
 }
 @keyframes celebrationShimmer {
-  0% { background-position: 100% 0; opacity: 0; }
+  0% { transform: translateX(-105%); opacity: 0; }
   35% { opacity: 1; }
-  100% { background-position: 0 0; opacity: 0; }
+  100% { transform: translateX(105%); opacity: 0; }
 }
 
 #tracking .tracking-bar {
@@ -883,7 +883,7 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   border: 2px solid var(--amber-mid);
   background: var(--amber-tint);
   color: var(--amber-light);
-  animation: nodeBreathing var(--node-pulse-duration) ease-in-out infinite;
+  box-shadow: 0 0 12px var(--amber-ring);
 }
 .node-icon::before, .node-icon::after, .success-check::before, .success-check::after {
   position: absolute;
@@ -901,15 +901,15 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   75%, 100% { transform: scale(1.65); opacity: 0; }
 }
 @keyframes nodeBreathing {
-  0%, 100% { box-shadow: 0 0 0 var(--clear); }
-  50% { box-shadow: 0 0 14px var(--amber-glow); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: .85; }
 }
 .is-check-animating .node-icon { animation: nodePop var(--node-pop-duration) var(--ease-spring) var(--node-delay, 0ms) backwards; }
 .is-check-animating .node-icon svg { animation: checkEnter var(--node-draw-duration) ease-out var(--node-delay, 0ms) backwards; }
 .is-check-animating .node-icon [data-check-trace] { animation: checkTrace var(--node-draw-duration) ease-out var(--node-delay, 0ms) backwards; }
 @keyframes nodePop {
   0% { transform: scale(0.8); }
-  52% { transform: scale(1.16); box-shadow: 0 0 20px var(--amber-burst); }
+  52% { transform: scale(1.16); }
   100% { transform: scale(1); }
 }
 @keyframes checkEnter { from { transform: scale(0.78); opacity: 0.25; } to { transform: scale(1); opacity: 1; } }
@@ -961,7 +961,211 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
   .calculator { padding-inline: 0; }
   .calculator-side, .rate-card { padding-inline: 0.8rem; }
 }
+/* Bienvenida decorativa. La salida automática funciona incluso si el script tarda en cargar. */
+#welcome-motion {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  max-width: var(--shell-width);
+  margin-inline: auto;
+  padding-bottom: min(5vh, 40px);
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 39%, var(--halo-warm), var(--clear) 56%),
+    radial-gradient(ellipse at 50% 60%, var(--halo-cold), var(--clear) 50%), var(--bg-shell);
+  animation: welcome-exit 160ms ease-out 1440ms forwards;
+}
+#welcome-motion.is-ready { animation: welcome-ready 160ms ease-out forwards; }
+@keyframes welcome-exit { to { opacity: 0; } }
+@keyframes welcome-ready { to { opacity: 0; } }
+.welcome-atlas { width: min(100%, 435px, 65vh); color: var(--amber-start); }
+.welcome-atlas text { font: 640 12px var(--font-ui); letter-spacing: .04em; fill: var(--text-control); }
+.welcome-atlas .land { fill: url(#route-dots); stroke: var(--amber-line); stroke-width: 1.2; stroke-linejoin: round; }
+.welcome-atlas .plane { fill: none; stroke: var(--glass-border); stroke-width: .7; }
+.welcome-atlas .route { fill: none; stroke-linecap: round; stroke: currentColor; }
+.welcome-atlas .trace {
+  stroke-dasharray: 1;
+  animation: motion-trace 680ms var(--ease-spring) var(--delay) both;
+}
+.welcome-atlas .pulse-path {
+  stroke: var(--amber-light);
+  stroke-dasharray: .07 1.2;
+  animation: motion-beam 740ms ease-in-out var(--delay) both;
+}
+.welcome-atlas :is(.map-stop, .map-end, .map-ring) { transform-origin: center; transform-box: fill-box; }
+.welcome-atlas .map-stop { animation: motion-flare 400ms var(--ease-spring) var(--delay) both; }
+.welcome-atlas .map-end { animation: motion-flare 480ms var(--ease-spring) 580ms both; }
+.welcome-atlas .map-ring { animation: motion-ring 620ms ease-out 810ms both; }
+.welcome-brand {
+  margin-top: 8px;
+  font-size: 1.67rem;
+  font-weight: 795;
+  line-height: 1.04;
+  letter-spacing: -.05em;
+  animation: panel-in 460ms var(--ease-spring) 690ms both;
+}
+.welcome-brand .brand-mark { flex-basis: 53px; height: 53px; font-size: 2rem; }
+.welcome-caption { position: absolute; bottom: 9%; color: var(--text-secondary); font-size: .91rem; }
+@media (max-height: 560px) { .welcome-caption { display: none; } }
+.motion-dots { display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
+.motion-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber-start);
+  animation: motion-pulse var(--node-pulse-duration) ease-in-out infinite;
+}
+.welcome-caption .motion-dots i { animation-duration: 1.35s; }
+.motion-dots i:nth-child(2) { animation-delay: 160ms; }
+.motion-dots i:nth-child(3) { animation-delay: 320ms; }
+@keyframes motion-pulse { 0%, 100% { opacity: .32; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes motion-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes motion-beam {
+  0% { stroke-dashoffset: .14; opacity: 0; }
+  20%, 75% { opacity: 1; }
+  100% { stroke-dashoffset: -1; opacity: 0; }
+}
+@keyframes motion-flare {
+  0% { opacity: 0; transform: scale(.68); }
+  45% { opacity: 1; transform: scale(1.09); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes motion-ring { from { transform: scale(.68); opacity: .9; } to { transform: scale(1.65); opacity: 0; } }
+
+/* El recorte se aplica solo al fondo para mantener libre el desplazamiento de la barra inferior. */
+.wizard { isolation: isolate; position: relative; }
+.wizard-flow {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 100vh;
+  height: 100svh;
+  max-height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.wizard-flow::before {
+  position: absolute;
+  content: "";
+  inset: -10%;
+  background: radial-gradient(ellipse at 30% 24%, var(--halo-warm), var(--clear) 53%);
+  transform: translateX(var(--flow-offset, 0%));
+  transition: transform 800ms var(--ease-spring);
+  animation: flow-breathe 12s ease-in-out infinite alternate;
+}
+.wizard-flow svg {
+  width: 118%;
+  height: 104%;
+  margin-left: -9%;
+  stroke: var(--amber-line);
+  opacity: .25;
+  animation: flow-drift 18s ease-in-out infinite alternate;
+}
+.wizard-flow .flow-beam { stroke: var(--amber-light); stroke-dasharray: .08 1.06; animation: motion-beam 14s ease-in-out infinite; }
+@keyframes flow-drift { from { transform: translate(-4%, 0); } to { transform: translate(5%, 6%) scale(1.04); } }
+@keyframes flow-breathe { from { opacity: .28; } to { opacity: .68; } }
+.wizard:has(input:focus, select:focus, textarea:focus) .wizard-flow::before,
+.wizard:has(input:focus, select:focus, textarea:focus) .wizard-flow *,
+.motion-paused .wizard-flow::before, .motion-paused .wizard-flow *, .motion-paused .motion-dots i {
+  animation-play-state: paused;
+}
+
+/* La confirmación visual acompaña al estado registrado en el servidor. */
+.wizard[aria-busy="true"] #next::after {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: var(--clear);
+  border-radius: var(--radius-pill);
+  animation: rotate .85s linear infinite;
+}
+.motion-seal {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: var(--radius-pill);
+  background: var(--amber-gradient);
+  box-shadow: var(--amber-shadow);
+  color: var(--check-white);
+}
+.motion-seal svg { width: 53%; height: 53%; }
+.motion-seal::before, .motion-seal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid var(--amber-start);
+  opacity: 0;
+  pointer-events: none;
+}
+.is-registered .section-heading { display: flex; align-items: center; gap: .85rem; }
+#registration-mark .motion-seal { width: 37px; height: 37px; }
+.is-registered #tracking-title { font-size: clamp(1.32rem, 6vw, 1.7rem); }
+.is-registered .deposit-card, .is-registered #deposit-pending {
+  animation: panel-in 460ms var(--ease-spring) 100ms both;
+}
+.is-registered .deposit-card { position: relative; }
+.is-registered .deposit-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 5% auto;
+  height: 2px;
+  background: var(--amber-energy);
+  transform-origin: left;
+  animation: registration-light 750ms ease-out 320ms both;
+  pointer-events: none;
+}
+@keyframes registration-light { from { transform: scaleX(0); } 55% { opacity: 1; } to { transform: scaleX(1); opacity: 0; } }
+#payment-confirmed {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  padding-block: 1.5rem;
+  margin-bottom: .95rem;
+}
+#payment-confirmed .motion-seal { margin: 1rem auto 1.25rem; }
+#payment-confirmed h2 { margin: 0; font-size: clamp(1.25rem, 5.8vw, 1.55rem); letter-spacing: -.045em; }
+#payment-confirmed p { color: var(--text-secondary); margin-top: .35rem; font-size: .92rem; }
+#payment-confirmed.is-confirming { animation: panel-in var(--panel-duration) var(--ease-spring) both; }
+#payment-confirmed.is-confirming::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(118deg, var(--clear) 31%, var(--glass-pointer), var(--clear) 64%);
+  animation: celebrationShimmer 1s ease-in-out 160ms both;
+  pointer-events: none;
+}
+#payment-confirmed .celebration-spark {
+  width: 5px;
+  height: 8px;
+  animation: payment-spark var(--celebration-duration) cubic-bezier(.16,.68,.39,1) 280ms both;
+}
+@keyframes payment-spark {
+  from { opacity: 0; transform: scale(.6); }
+  18%, 60% { opacity: 1; }
+  to { transform: translate(var(--spark-x), var(--spark-y)) rotate(90deg) scale(.28); opacity: 0; }
+}
+:is(#registration-mark, .is-confirming) .motion-seal svg { animation: motion-flare 520ms var(--ease-spring) both; }
+:is(#registration-mark, .is-confirming) .motion-seal path { stroke-dasharray: 1; animation: motion-trace var(--node-draw-duration) ease-out 160ms both; }
+:is(#registration-mark, .is-confirming) .motion-seal::before, .is-confirming .motion-seal::after { animation: motion-ring .9s ease-out .18s both; }
+.is-confirming .motion-seal::after { animation-delay: .48s; }
+
 @media (prefers-reduced-motion: reduce) {
+  #welcome-motion, .wizard-flow, .motion-dots, .wizard[aria-busy="true"] #next::after { display: none; }
+  #payment-confirmed, #payment-confirmed::before, .motion-seal svg, .motion-seal path,
+  .motion-seal::before, .motion-seal::after, .is-registered .deposit-card, .is-registered .deposit-card::before,
+  .is-registered #deposit-pending { animation: none !important; }
+
   .wizard-panel.is-entering, .tracking-bar .node-icon, .tracking-bar .node-icon::before, .tracking-bar .node-icon::after,
   .tracking-bar .node-icon svg, .tracking-bar [data-check-trace], .timeline-connector.is-flowing::after,
   #node-detail-badge.is-waiting, .success-banner.is-celebrating, .success-banner.is-celebrating::before,

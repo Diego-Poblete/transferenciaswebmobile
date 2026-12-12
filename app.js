@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.12.1";
+const WEB_RELEASE = "2026.12.12.2";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -826,7 +826,12 @@ function updateCalculator() {
   $("rate-value").textContent = current ? `1 ${origin} = ${rateFormat.format(current.rate)} ${destination}` : "—";
   const amount = readAmount();
   const receive = current && amount > 0 ? roundCurrency(amount * current.rate, destination) : 0;
-  $("receive-amount").textContent = current ? amountFormats[destination].format(receive) : "—";
+  const output = $("receive-amount");
+  const display = current ? amountFormats[destination].format(receive) : "—";
+  if (output.textContent !== display) {
+    output.textContent = display;
+    if (current && amount > 0 && !wizard.hidden && step === 1) acknowledge(output);
+  }
   $("quote-payment").hidden = !current || !(amount > 0);
   $("quote-service-note").hidden = $("quote-payment").hidden || current?.commissionPercent === 0;
   if (!$("quote-payment").hidden) {
@@ -1071,7 +1076,9 @@ function updateWizardProgress() {
     else marker.removeAttribute("aria-current");
     marker.querySelector(".step-dot").textContent = position < step ? "✓" : String(position + 1 - first);
   });
-  $("progress-fill").style.width = `${(step + 1 - first) / (panels.length - first) * 100}%`;
+  const progress = (step + 1 - first) / (panels.length - first);
+  $("progress-fill").style.transform = `scaleX(${progress})`;
+  wizard.style.setProperty("--flow-offset", `${(step - 1) * 25}%`);
   $("back").hidden = step === first;
 }
 
@@ -1532,29 +1539,53 @@ function endFinalCelebration() {
   for (const layer of $("tracking").querySelectorAll(".celebration-particles")) layer.remove();
 }
 
+function emitSparks(target, count, radius, offset = 0, verticalScale = 1) {
+  const particles = document.createElement("span");
+  particles.className = "celebration-particles";
+  particles.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < count; i++) {
+    const spark = document.createElement("span");
+    const angle = (i / count + offset) * 2 * Math.PI;
+    const distance = radius + (i % 3) * 9;
+    spark.className = "celebration-spark";
+    spark.style.setProperty("--spark-x", `${Math.cos(angle) * distance}px`);
+    spark.style.setProperty("--spark-y", `${Math.sin(angle) * distance * verticalScale}px`);
+    particles.append(spark);
+  }
+  target.append(particles);
+}
+
 function triggerFinalCelebration() {
   if (reducedMotion.matches) return;
-  const destinations = [timelineNodes[2].querySelector(".node-icon"), successBanner];
   successBanner.classList.add("is-celebrating");
-  destinations.forEach((target, index) => {
-    const particles = document.createElement("span");
-    particles.className = "celebration-particles";
-    particles.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 9; i++) {
-      const spark = document.createElement("span");
-      const angle = (i / 9 + index / 18) * 2 * Math.PI;
-      const radius = 32 + (i % 3) * 9 + index * 14;
-      spark.className = "celebration-spark";
-      spark.style.setProperty("--spark-x", `${Math.cos(angle) * radius}px`);
-      spark.style.setProperty("--spark-y", `${Math.sin(angle) * radius}px`);
-      particles.append(spark);
-    }
-    target.append(particles);
-  });
+  emitSparks(timelineNodes[2].querySelector(".node-icon"), 9, 32);
+  emitSparks(successBanner, 9, 46, 1 / 18);
   celebrationTimer = setTimeout(endFinalCelebration, 800);
 }
 
+function acknowledge(element) {
+  if (reducedMotion.matches || !element.animate) return;
+  element.animate([{ opacity: 0.75, transform: "translateY(2px)" },
+    { opacity: 1, transform: "translateY(0)" }], { duration: 180, easing: "ease-out" });
+}
+
+let paymentMotionTimer;
+function endPaymentMotion() {
+  clearTimeout(paymentMotionTimer);
+  const banner = $("payment-confirmed");
+  banner.classList.remove("is-confirming");
+  banner.querySelector(".celebration-particles")?.remove();
+}
+
+function clearRegistrationMark() {
+  if ($("registration-mark").hidden) return;
+  $("registration-mark").hidden = true;
+  $("tracking-title").textContent = "Sigue tu transferencia";
+  $("tracking").classList.remove("is-registered");
+}
+
 function clearTrackingMotion() {
+  endPaymentMotion();
   endFinalCelebration();
   for (const node of timelineNodes) node.classList.remove("is-check-animating");
 }
@@ -1566,6 +1597,8 @@ function resetTrackingTimeline() {
   }
   if (nodeDetail.open) nodeDetail.close();
   timelineStatus.hidden = true;
+  clearRegistrationMark();
+  $("payment-confirmed").hidden = true;
   completedStages = 0;
   clearTrackingMotion();
 }
@@ -1576,6 +1609,16 @@ function renderTimeline(completed, receiptReceived, replayChecks) {
   const reachedFinal = finished && wasCompleted < completed;
   completedStages = completed;
   timelineStatus.hidden = false;
+  if (completed !== 1 || receiptReceived) clearRegistrationMark();
+  const payment = $("payment-confirmed");
+  payment.hidden = completed !== 2;
+  if (completed !== 2) endPaymentMotion();
+  else if (wasCompleted < 2 && !reducedMotion.matches) {
+    payment.classList.add("is-confirming");
+    // La trayectoria elíptica deja libre el texto debajo del sello.
+    emitSparks(payment.querySelector(".motion-seal"), 10, 80, 0.03, 0.55);
+    paymentMotionTimer = setTimeout(endPaymentMotion, 1500);
+  }
   successBanner.hidden = !finished;
   timeline.classList.toggle("is-finished", finished);
   if (!finished && wasCompleted === STAGES.length) endFinalCelebration();
@@ -1616,7 +1659,7 @@ function renderTimeline(completed, receiptReceived, replayChecks) {
   if (reachedFinal) triggerFinalCelebration();
 }
 
-function renderTracking(result, replayChecks = false) {
+function renderTracking(result, replayChecks = false, background = false) {
   const completed = stageIndex(result.status) + 1;
   const hasFee = Number.isFinite(result.totalDepositar) && result.totalDepositar > result.montoOrigen;
   const finalAmount = completed === STAGES.length && Number.isFinite(result.montoFinal) && result.montoFinal > 0;
@@ -1628,7 +1671,7 @@ function renderTracking(result, replayChecks = false) {
   $("tracking-amounts").hidden = false;
   $("tracking-details").hidden = false;
   renderTimeline(completed, result.comprobanteRecibido, replayChecks);
-  watchTransferCompletion(result, completed);
+  if (!background || completed === STAGES.length) watchTransferCompletion(result, completed);
   renderFeedback(result, completed);
   renderPayment(result, completed);
   renderDeposit(result, completed);
@@ -1733,6 +1776,7 @@ async function copyDeposit(text, button, target) {
   const feedback = $("deposit-feedback");
   feedback.textContent = copied ? "¡Datos copiados!" : "No pudimos copiar. Selecciona el dato y cópialo manualmente.";
   feedback.dataset.error = String(!copied);
+  if (copied) acknowledge(feedback);
   clearTimeout(depositFeedbackTimer);
   if (copied) depositFeedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 2000);
 }
@@ -2015,6 +2059,12 @@ function openTracking(id, record = null, receiptToken = "") {
   $("tracking-id").textContent = testPreview?.code ?? id;
   $("tracking-id-label").textContent = testPreview ? "Código de prueba" : "ID Solicitud";
   $("tracking-title").textContent = testPreview ? "Prueba de transferencia" : "Sigue tu transferencia";
+  // Solo el registro confirmado y su vista previa traen la solicitud ya validada.
+  if (record && trackingReceiptToken && !testPreview && stageIndex(record.status) === 0 && !record.comprobanteRecibido) {
+    $("tracking-title").textContent = "Solicitud registrada";
+    $("registration-mark").hidden = false;
+    $("tracking").classList.add("is-registered");
+  }
   renderTestSummary();
   setLookupOpen(false);
   focusHeading($("tracking-title"));
@@ -2665,7 +2715,7 @@ function stopWatchingTransfer() {
   completionCheck = null;
 }
 
-// Detecta el cierre en una pestaña abierta sin volver a dibujar ni vaciar el formulario de pago.
+// Solo redibuja si avanza de etapa. Conserva el límite de 15 consultas y los archivos seleccionados.
 function watchTransferCompletion(result, stage) {
   stopWatchingTransfer();
   if (stage === STAGES.length || previewMode || samplePaymentMode || result.pruebaPago || !trackingReceiptToken) return;
@@ -2680,8 +2730,8 @@ function watchTransferCompletion(result, stage) {
       const next = await postAppsScript({ action: "lookupTracking", id: trackingId, receiptToken: trackingReceiptToken }, 16000, controller);
       if (completionCheck !== controller || trackingRequest || receiptRequest || document.hidden ||
           $("receipt-file").files.length || document.querySelector("dialog[open]")) return;
-      if (next?.ok && next.id === trackingId && validTracking(next) && stageIndex(next.status) === STAGES.length - 1) {
-        renderTracking(next);
+      if (next?.ok && next.id === trackingId && validTracking(next) && stageIndex(next.status) + 1 > completedStages) {
+        renderTracking(next, false, true);
         showTrackingMessage("");
       }
     } catch { /* El botón Actualizar estado sigue disponible aunque falle la consulta de fondo. */ }
@@ -3823,6 +3873,8 @@ window.addEventListener("storage", (event) => {
   if (!previewMode && (event.key === SAVED_PROFILE_KEY || event.key === null)) updateSavedProfile();
 });
 document.addEventListener("visibilitychange", () => {
+  wizard.classList.toggle("motion-paused", document.hidden);
+  $("tracking").classList.toggle("motion-paused", document.hidden);
   if (document.visibilityState === "visible") {
     updateSavedProfile();
     refreshVisibleQuote();
@@ -3844,6 +3896,7 @@ function savePilotToken(token) {
 }
 
 function showPilotGate(message, checking = false, retry = false) {
+  $("welcome-motion").hidden = true;
   const gate = $("pilot-gate");
   const hostAllowsCredentials = window.isSecureContext && !location.hostname.endsWith(".github.io");
   if (!appStarted) {
@@ -3930,6 +3983,10 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) checkPilotExpiration();
 });
 
+const welcomeMotion = $("welcome-motion");
+welcomeMotion.addEventListener("animationend", (event) => {
+  if (event.target === welcomeMotion) welcomeMotion.hidden = true;
+});
 function showInitialAccess() {
   const header = $("app-header");
   header.inert = true;
@@ -3945,9 +4002,11 @@ function showInitialAccess() {
   const access = $("auth-gate");
   access.inert = true;
   access.hidden = false;
+  return true;
 }
 
 if (previewMode) {
+  welcomeMotion.hidden = true;
   $("app-header").hidden = false;
   const picker = $("preview-screen");
   for (const [id, scene] of Object.entries(PREVIEW_SCREENS)) picker.add(new Option(scene.label, id));
@@ -3957,7 +4016,7 @@ if (previewMode) {
   fillPreviewWizard();
   showPreview(pageParams.get("preview"));
 } else {
-  showInitialAccess();
+  if (!showInitialAccess() || reducedMotion.matches) welcomeMotion.hidden = true;
   void checkPilotAccess();
 }
 
@@ -4036,6 +4095,7 @@ async function finishAuthCallback({ code, flowId, recovery, failed }) {
 function startApp() {
   if (appStarted) return;
   appStarted = true;
+  if (!welcomeMotion.hidden) welcomeMotion.classList.add("is-ready");
   $("startup-status").hidden = true;
   $("sample-payment-notice").hidden = !samplePaymentMode;
   $("app-header").inert = false;

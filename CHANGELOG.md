@@ -2,6 +2,11 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.12.12.2 · Web
+
+- Se incorporan la bienvenida con España en la ilustración, el fondo animado del formulario, la confirmación de registro y la celebración al confirmar el pago. Se respeta la preferencia de movimiento reducido.
+- La consulta periódica de seguimiento ahora refleja también el paso a pago confirmado. Mantiene el intervalo y el límite de consultas existentes.
+
 ## 2026.12.04.4 · Web
 
 - La portada muestra sus botones mientras verifica el acceso, sin dejar el lienzo vacío. Los controles se habilitan al recibir respuesta y los enlaces directos conservan su destino.

@@ -96,6 +96,10 @@ El perfil para solicitudes futuras usa una acción secundaria independiente en l
 
 | Interacción | Física |
 | --- | --- |
+| Bienvenida | `#welcome-motion` dibuja rutas hacia Venezuela. España forma parte de la ilustración. Los países habilitados para operar se definen por separado en `COUNTRIES`. Salida de 160 ms al habilitar la interfaz, con cierre automático en 1,6 s como máximo. |
+| Fondo del formulario | `.wizard-flow` alterna su desplazamiento en tramos de 18 s, con pulsos de 14 s. Pausa al editar o al ocultar la pestaña. El avance de cada paso usa `scaleX`. |
+| Registro confirmado | `.is-registered` muestra el sello de solicitud registrada. El trazo y el reflejo de la cuenta duran en conjunto unos 1,1 s. Las acciones permanecen disponibles. |
+| Pago confirmado | `#payment-confirmed` se muestra solo en la etapa 2. `.is-confirming` activa el sello, dos anillos y diez destellos durante 1,5 s. Los tres puntos continúan mientras se prepara el envío. Subir un comprobante nunca confirma por sí solo el pago. |
 | Pulsación | `--press-scale` 0,97 durante `--press-duration` 180 ms |
 | Cambio de paso | 300 ms, opacidad y recorrido de 10 px con escala 0,985 → 1 |
 | Intercambio de monedas | 180° durante `--swap-duration` 380 ms |
@@ -104,7 +108,7 @@ El perfil para solicitudes futuras usa una acción secundaria independiente en l
 | Etapa completada | `.is-check-animating` aplica 420 ms de rebote y 380 ms de trazo SVG. La actualización manual repite los checks con 140 ms entre etapas |
 | Transferencia enviada | Los conectores conservan el degradado naranjo de las etapas completadas. `.is-celebrating` activa el barrido del banner y 18 partículas naranjas de 750 ms |
 
-Usa `--ease-spring`, definido como `cubic-bezier(0.22, 1, 0.36, 1)`. El reflejo actualiza `--glow-x` y `--glow-y` mediante delegación y un máximo de un cuadro de animación pendiente. Reserva los bucles para señalar la etapa activa. `prefers-reduced-motion` conserva los checks y conectores estáticos y desactiva las partículas, el trazo y los pulsos. `prefers-reduced-transparency` desactiva el desenfoque y aplica fondos opacos.
+Usa `--ease-spring`, definido como `cubic-bezier(0.22, 1, 0.36, 1)`. El reflejo actualiza `--glow-x` y `--glow-y` mediante delegación y un máximo de un cuadro de animación pendiente. Limita los bucles al fondo del formulario y a los indicadores de actividad. `prefers-reduced-motion` omite la bienvenida y el fondo animado, conserva los checks y conectores estáticos y desactiva las partículas, el trazo y los pulsos. `prefers-reduced-transparency` desactiva el desenfoque y aplica fondos opacos.
 
 El check de etapa mide 18 × 18 px y usa `--check-white`. `app.js` carga y reutiliza el SVG derivado del trazo de `check (1).json`. Si falla la carga, usa la versión SVG integrada. Conserva el trazo abierto para medir su longitud y animarlo.
 

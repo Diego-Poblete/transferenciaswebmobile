@@ -7,12 +7,72 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.12.1">
-  <script defer src="auth.js?v=2026.12.12.1"></script>
-  <script defer src="app.js?v=2026.12.12.1"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.12.2">
+  <script defer src="auth.js?v=2026.12.12.2"></script>
+  <script defer src="app.js?v=2026.12.12.2"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
+    <div id="welcome-motion" aria-hidden="true">
+      <svg class="welcome-atlas" focusable="false" viewBox="0 0 390 325" aria-hidden="true">
+        <defs>
+         <pattern id="route-dots" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.1" fill="var(--amber-line)"/></pattern>
+         <radialGradient id="route-glow"><stop stop-color="var(--amber-start)" stop-opacity=".68"/><stop offset="1" stop-color="var(--amber-mid)" stop-opacity="0"/></radialGradient>
+        </defs>
+        <g class="plane">
+         <circle cx="192" cy="149" r="132" stroke-dasharray="2 4"/><circle cx="192" cy="149" r="108"/>
+         <ellipse cx="192" cy="149" rx="158" ry="71" transform="rotate(-22 192 149)"/>
+         <ellipse cx="192" cy="149" rx="126" ry="85" transform="rotate(51 192 149)"/>
+         <path d="M16 149H370M192 16V276" stroke-dasharray="2 7"/>
+        </g>
+        <path class="land" d="M119 132l13-12 8 1-10 10 3 15 6 4 6-8-4-11 15-8 16 7 10-2 12 4 16-7 13 3 5-4 14 6-4 7 14 4 7 10 13 13-6 5 3 10-10 5-3 8-15-3-8 5-11-3-14 12-5 13-14 4-7 12-9-6 5-12-9-10 3-15-4-7 3-11-18-5-15 1-6-10-12 2-7-11z"/>
+        <g style="--delay:0s">
+         <path class="route trace" d="M68 69Q162 38 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M68 69Q162 38 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="68" cy="69" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="68" cy="69" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="68" y="51" text-anchor="middle">EE. UU.</text></g></g>
+        <g style="--delay:0.085s">
+         <path class="route trace" d="M306 63Q212 31 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M306 63Q212 31 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="306" cy="63" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="306" cy="63" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="306" y="45" text-anchor="middle">España</text></g></g>
+        <g style="--delay:0.17s">
+         <path class="route trace" d="M43 148Q111 86 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M43 148Q111 86 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="43" cy="148" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="43" cy="148" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="57" y="174" text-anchor="middle">Colombia</text></g></g>
+        <g style="--delay:0.255s">
+         <path class="route trace" d="M84 237Q85 161 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M84 237Q85 161 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="84" cy="237" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="84" cy="237" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="82" y="263" text-anchor="middle">Perú</text></g></g>
+        <g style="--delay:0.34s">
+         <path class="route trace" d="M206 276Q125 223 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M206 276Q125 223 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="206" cy="276" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="206" cy="276" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="206" y="300" text-anchor="middle">Chile</text></g></g>
+        <g style="--delay:0.425s">
+         <path class="route trace" d="M337 209Q302 78 192 142" pathLength="1" stroke-width="1.55"/>
+         <path class="route pulse-path" d="M337 209Q302 78 192 142" pathLength="1" stroke-width="3"/>
+         <g class="map-stop"><circle cx="337" cy="209" r="15" fill="url(#route-glow)" opacity="0.85"/>
+         <circle cx="337" cy="209" r="4" fill="currentColor" stroke="var(--amber-light)"/>
+         <text x="337" y="236" text-anchor="middle">Brasil</text></g></g>
+        <circle class="map-ring" cx="192" cy="142" r="23" fill="none" stroke="currentColor"/>
+        <g class="map-end"><circle cx="192" cy="142" r="42" fill="url(#route-glow)"/><circle cx="192" cy="142" r="13" stroke="currentColor" fill="none"/><circle cx="192" cy="142" r="7" fill="var(--amber-light)"/>
+         <rect x="146" y="157" width="92" height="24" rx="12" fill="var(--bg-shell)" stroke="var(--amber-line)"/>
+         <text x="192" y="173" text-anchor="middle" style="fill:var(--amber-light)">Venezuela</text>
+        </g>
+       </svg>
+      <div class="brand welcome-brand">
+        <span class="brand-mark">⇄</span><span>Transferencias <strong>Express</strong></span>
+      </div>
+      <div class="welcome-caption">Preparando tu sesión<span class="motion-dots"><i></i><i></i><i></i></span></div>
+    </div>
     <header id="app-header" class="app-header" hidden>
       <div class="header-row">
         <a class="brand min-h-[48px]" id="home-link" href="./" aria-label="Transferencias Express, inicio">
@@ -81,6 +141,19 @@
       <p id="startup-status" class="profile-status startup-status" role="status" hidden>Conectando…</p>
       <p id="sample-payment-notice" class="glass-toast wizard-message" role="status" hidden>Prueba de cuentas de pago. Usa USD y Transferencia bancaria. No realices pagos.</p>
       <form id="wizard" class="wizard" novalidate hidden>
+        <div class="wizard-flow" aria-hidden="true">
+          <svg viewBox="0 0 390 740" fill="none" preserveAspectRatio="none" focusable="false">
+            <path d="M-45 198 C120 32 290 405 440 105"/>
+            <path d="M-45 215 C120 44 290 389 440 118"/>
+            <path d="M-45 232 C120 56 290 373 440 131"/>
+            <path d="M-45 249 C120 68 290 357 440 144"/>
+            <path d="M-45 266 C120 80 290 341 440 157"/>
+            <path d="M-45 283 C120 92 290 325 440 170"/>
+            <path class="flow-beam" d="M-45 198 C120 32 290 405 440 105" pathLength="1"/>
+            <path d="M-25 381Q159 783 425 458M-25 394Q159 815 425 478" stroke="var(--glass-specular)"/>
+            <path class="flow-beam" d="M-25 381Q159 783 425 458" pathLength="1"/>
+          </svg>
+        </div>
         <div class="wizard-content">
           <nav aria-label="Progreso de la solicitud" class="wizard-nav">
             <ol class="stepper">
@@ -464,6 +537,11 @@
       <section id="tracking" class="tracking" aria-labelledby="tracking-title" hidden>
         <div class="tracking-content">
           <header class="section-heading">
+            <span id="registration-mark" hidden><span class="motion-seal" aria-hidden="true">
+              <svg viewBox="-108 -102 206 206" fill="none" focusable="false">
+                <path d="M-82.5 4.5L-31 55 73-52.5" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/>
+              </svg>
+            </span></span>
             <h1 id="tracking-title" tabindex="-1">Sigue tu transferencia</h1>
           </header>
           <section id="test-summary" class="card glass-surface test-summary" aria-labelledby="test-summary-title" hidden>
@@ -476,6 +554,16 @@
             <p class="test-summary-note" id="test-summary-note"></p>
           </section>
 
+          <div id="payment-confirmed" class="card glass-surface" role="status" hidden>
+            <span class="motion-seal" aria-hidden="true">
+              <svg viewBox="-108 -102 206 206" fill="none" focusable="false">
+                <path d="M-82.5 4.5L-31 55 73-52.5" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/>
+              </svg>
+            </span>
+            <h2>¡Pago confirmado!</h2>
+            <p>Estamos preparando tu transferencia.</p>
+            <span class="motion-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
           <div class="card glass-surface rounded-2xl tracking-card">
             <p class="summary-label" id="tracking-id-label">ID Solicitud</p>
             <p class="tracking-id" id="tracking-id">—</p>
@@ -665,7 +753,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.12.12.1</footer>
+    <footer class="site-version">Versión web 2026.12.12.2</footer>
   </div>
 </body>
 </html>
