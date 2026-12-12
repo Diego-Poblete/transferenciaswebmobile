@@ -2,6 +2,12 @@
 
 Los identificadores de versión de la web y la API se registran en cada publicación. Usa la versión y el código de incidente para localizar el cambio relacionado en GitHub.
 
+## 2026.12.12.3 · Web y Apps Script
+
+- Historial plegado con consulta bajo demanda y verificación de registro en ámbar.
+- Invitaciones independientes para opinar por WhatsApp al cerrar transferencias nuevas. Requiere el flujo de n8n y la propiedad de activación indicados en [Operación](OPERACION.md).
+- Las reseñas nuevas usan una referencia aleatoria en lugar del código de transferencia. Se mantienen la autorización de publicación y la moderación.
+
 ## 2026.12.12.2 · Web
 
 - Se incorporan la bienvenida con España en la ilustración, el fondo animado del formulario, la confirmación de registro y la celebración al confirmar el pago. Se respeta la preferencia de movimiento reducido.

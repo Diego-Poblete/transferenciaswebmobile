@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#090B10">
   <meta name="referrer" content="no-referrer">
   <title>Transferencias Express</title>
-  <link rel="stylesheet" href="styles.css?v=2026.12.12.2">
-  <script defer src="auth.js?v=2026.12.12.2"></script>
-  <script defer src="app.js?v=2026.12.12.2"></script>
+  <link rel="stylesheet" href="styles.css?v=2026.12.12.3">
+  <script defer src="auth.js?v=2026.12.12.3"></script>
+  <script defer src="app.js?v=2026.12.12.3"></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell min-h-[100dvh] max-w-[480px] mx-auto shadow-xl">
@@ -270,9 +270,16 @@
               </label>
             </div>
             <section id="recent-transfers" class="field-stack" aria-labelledby="recent-transfers-title" hidden>
-              <h2 id="recent-transfers-title">Tus últimos envíos</h2>
-              <p id="recent-transfers-status" class="account-help" role="status"></p>
-              <div id="recent-transfers-list" class="field-stack"></div>
+              <h2 id="recent-transfers-title">
+                <button id="recent-transfers-toggle" class="button btn-glass-secondary" type="button"
+                  aria-expanded="false" aria-controls="recent-transfers-panel">
+                  Tus últimos envíos <span class="chevron" aria-hidden="true"></span>
+                </button>
+              </h2>
+              <div id="recent-transfers-panel" class="field-stack" hidden>
+                <p id="recent-transfers-status" class="account-help" role="status"></p>
+                <div id="recent-transfers-list" class="field-stack"></div>
+              </div>
             </section>
           </section>
 
@@ -332,6 +339,21 @@
                 <input id="recipient-email" class="glass-input text-base min-h-[48px]" type="email" autocomplete="section-destinatario email"
                   maxlength="254" autocapitalize="none" spellcheck="false">
               </label>
+              <div class="field" id="review-contact" hidden>
+                <label for="recipient-phone">WhatsApp del destinatario <span class="optional">· Opcional</span></label>
+                <div class="phone-row">
+                  <span class="select-wrap">
+                    <select id="recipient-phone-country" class="glass-input" aria-label="Prefijo de WhatsApp del destinatario"></select>
+                  </span>
+                  <input id="recipient-phone" type="tel" inputmode="tel" autocomplete="off" maxlength="24"
+                    class="glass-input" aria-describedby="review-contact-help" placeholder="Número de teléfono">
+                </div>
+                <p class="account-help" id="review-contact-help">Al finalizar te invitaremos a opinar por WhatsApp. Añade este número solo si quieres que el destinatario reciba su propia invitación.</p>
+                <label class="account-check" id="recipient-permission" hidden>
+                  <input type="checkbox" id="recipient-review-consent">
+                  <span>Tengo permiso del destinatario para enviarle esta invitación por WhatsApp.</span>
+                </label>
+              </div>
               <label id="save-recipient-option" class="account-check" hidden>
                 <input id="save-recipient-toggle" type="checkbox" checked>
                 <span>Guardar este destinatario en mi agenda</span>
@@ -341,6 +363,7 @@
           <p id="wizard-message" class="notice" role="alert" hidden></p>
         </div>
         <div class="action-bar sticky bottom-0 pb-[env(safe-area-inset-bottom)]">
+          <p id="wizard-progress" role="status" aria-live="polite" aria-atomic="true" hidden></p>
           <div class="action-row">
             <button id="back" class="button button-secondary btn-glass-secondary button-back min-h-[48px]" type="button" aria-label="Volver al paso anterior" hidden>Volver</button>
             <button id="next" class="button button-primary btn-amber-glow min-h-[48px]" type="submit">Continuar</button>
@@ -375,7 +398,7 @@
           <label class="field">Tu comentario
             <textarea id="feedback-text" class="glass-input" maxlength="240" required aria-describedby="feedback-privacy" placeholder="¿Qué te gustó o qué podríamos mejorar?"></textarea>
           </label>
-          <p class="account-help" id="feedback-privacy">Máximo 240 caracteres. Evita nombres, teléfonos, correos, cuentas y códigos de solicitud.</p>
+          <p class="account-help" id="feedback-privacy">Tu reseña se publica de forma anónima solo si das permiso. Para proteger tus datos, evita nombres, teléfonos, correos, cuentas y códigos de solicitud. Máximo 240 caracteres.</p>
           <label class="account-check"><input type="checkbox" id="feedback-consent">Autorizo que se publiquen mi calificación y mi comentario sin mi nombre en la portada.</label>
           <button id="feedback-submit" class="button btn-amber-glow" type="submit">Enviar comentario privado</button>
         </form>
@@ -652,7 +675,7 @@
               <button type="button" id="feedback-open" class="button btn-amber-glow" aria-haspopup="dialog">Dejar una reseña</button>
               <p class="account-help" id="feedback-thanks" hidden>Ya recibimos tu comentario. ¡Gracias!</p>
               <div id="feedback-invite-panel">
-                <p class="account-help">Invita a quien recibió el dinero a dejar su propia opinión. El enlace solo permite opinar y dura 7 días. Crear otro reemplaza el anterior.</p>
+                <p class="account-help">Invita a quien recibió el dinero a dejar su propia opinión. El enlace solo permite opinar y dura 7 días. Crear otro reemplaza el enlace manual anterior.</p>
                 <button type="button" class="button btn-glass-secondary account-wide" id="feedback-invite">Crear invitación al destinatario</button>
                 <div id="feedback-sharing" hidden>
                   <label class="field">Enlace para opinar<input id="feedback-link" class="glass-input" type="text" readonly></label>
@@ -753,7 +776,7 @@
       <button id="audit-rerun" class="button btn-amber-glow account-wide" type="button">Volver a comprobar</button>
       <a class="button btn-glass-secondary account-wide" href="./qa.html">Guía de pruebas</a>
     </dialog>
-    <footer class="site-version">Versión web 2026.12.12.2</footer>
+    <footer class="site-version">Versión web 2026.12.12.3</footer>
   </div>
 </body>
 </html>

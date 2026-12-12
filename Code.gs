@@ -1,6 +1,6 @@
 "use strict";
 
-const API_RELEASE = "2026.12.12.1";
+const API_RELEASE = "2026.12.12.3";
 const REVIEWS = Object.freeze({
   SHEET: "Reseñas",
   HEADERS: ["Fecha y hora", "ID Solicitud", "Participante", "Estrellas", "Comentario", "Autoriza publicación", "Estado"],
@@ -228,7 +228,8 @@ function doPost(event) {
     if (payload.action === "pilotSignup") {
       return json_(pilot && length <= 768 ? pilotSignup_(pilot, payload.email) : failure_("INVALID_REQUEST", "Revisa el registro de prueba."));
     }
-    if (payload.action === "config") return json_({ ok: true, samplePaymentSupported: true, ...readOperationalSettings_(getSheet_().getParent()) });
+    if (payload.action === "config") return json_({ ok: true, samplePaymentSupported: true,
+      reviewWhatsApp: Boolean(reviewWebhook_()), ...readOperationalSettings_(getSheet_().getParent()) });
     if (payload.action === "diagnostic") {
       if (pilot) delete payload.pilotSession;
       return json_(receiveDiagnostic_(payload, length));
@@ -294,7 +295,10 @@ function doPost(event) {
         whatsappNotification: { status: "pending", token: payload.receiptToken, attempts: 0, retryAt: 0 } };
       note.receiptTokenHash = sha256Hex_(payload.receiptToken);
       if (samplePayment) note.samplePayment = true;
-      else note.whatsappNotification.alertUsd = usdEquivalent;
+      else {
+        note.whatsappNotification.alertUsd = usdEquivalent;
+        if (reviewWebhook_()) note.reviewOutreach = { recipientPhone: order.recipientPhone };
+      }
       if (payload.commissionPercent !== undefined) note.requireFinalAmount = true;
       try {
         note.depositAccount = evaluarCuentaPago(order.originCurrency, order.totalDue, usdEquivalent,
@@ -387,6 +391,8 @@ function onEditInstallable(event) {
         delete note.completedAt;
         delete note.completedTracking;
         delete note.recipientInvite;
+        delete note.reviewInvites;
+        delete note.reviewOutreach;
         saveNote_(sheet, index, note);
       }
       if (order.status === STATUSES[1] && !note.paymentConfirmedAt) {
@@ -398,6 +404,10 @@ function onEditInstallable(event) {
       } else if (order.status === STATUSES[2]) {
         if (!note.completedAt) {
           note.completedAt = new Date().toISOString();
+          if (note.reviewOutreach) {
+            note.reviewOutreach.sender = "pending";
+            if (note.reviewOutreach.recipientPhone) note.reviewOutreach.recipient = "pending";
+          }
           saveNote_(sheet, index, note);
         }
         sheet.getRange(index, COLUMN.FINAL_WHATSAPP).setFormula(hyperlink_(whatsAppLinks_(order)[1], "Transferencia Lista"));
@@ -502,27 +512,46 @@ function listReviews_() {
 
 function handleReview_(payload) {
   const denied = () => failure_("REVIEW_UNAVAILABLE", "Este enlace no está disponible. Comprueba que la transferencia haya finalizado o pide una nueva invitación.");
-  const recipient = payload.invitation !== undefined;
-  const token = recipient ? payload.invitation : payload.receiptToken;
-  if (typeof token !== "string" || !KEY_PATTERN.test(token) || (recipient && payload.receiptToken !== undefined)) return denied();
+  const invited = payload.invitation !== undefined;
+  const token = invited ? payload.invitation : payload.receiptToken;
+  if (typeof token !== "string" || !KEY_PATTERN.test(token) || (invited && payload.receiptToken !== undefined)) return denied();
   const sheet = getSheet_();
   return withLock_(() => {
-    const index = findRow_(sheet, payload.id);
+    // El enlace automático solo lleva una clave de opinión, sin TRF ni permiso de seguimiento.
+    const hash = sha256Hex_(token);
+    let index, allowed;
+    let recipient = invited;
+    if (payload.id === undefined) {
+      const count = sheet.getLastRow() - 1;
+      if (!invited || count < 1) return denied();
+      const match = sheet.getRange(2, COLUMN.ID, count, 1).getNotes()
+        .findIndex(([value]) => String(value).includes(hash));
+      if (match < 0) return denied();
+      index = match + 2;
+    } else index = findRow_(sheet, payload.id);
     if (!index) return denied();
     const note = readNote_(sheet, index);
-    const allowed = recipient
-      ? note.recipientInvite?.expiresAt > Date.now() && note.recipientInvite.tokenHash === sha256Hex_(token)
-      : hasTrackingAccess_(note, token);
-    if (!allowed || note.samplePayment || readOrder_(sheet, index).status !== STATUSES[2]) return denied();
+    if (payload.id === undefined) {
+      const valid = (entry) => entry?.tokenHash === hash && entry.expiresAt > Date.now();
+      recipient = valid(note.reviewInvites?.recipient);
+      allowed = recipient || valid(note.reviewInvites?.sender);
+    } else {
+      allowed = invited ? note.recipientInvite?.expiresAt > Date.now() && note.recipientInvite.tokenHash === hash
+        : hasTrackingAccess_(note, token);
+    }
+    if (!allowed || note.samplePayment) return denied();
+    const order = readOrder_(sheet, index);
+    if (order.status !== STATUSES[2]) return denied();
     if (payload.action === "inviteReview") {
-      if (recipient || note.recipientReviewed) return denied();
+      if (invited || note.recipientReviewed) return denied();
       const invitation = Utilities.getUuid().replace(/-/g, "");
       note.recipientInvite = { tokenHash: sha256Hex_(invitation), expiresAt: Date.now() + REVIEWS.INVITATION_MS };
       saveNote_(sheet, index, note);
       return { ok: true, invitation };
     }
     const flag = recipient ? "recipientReviewed" : "senderReviewed";
-    if (note[flag] || payload.action === "checkReview") return { ok: true, submitted: Boolean(note[flag]) };
+    const role = recipient ? "Destinatario" : "Remitente";
+    if (note[flag] || payload.action === "checkReview") return { ok: true, role, submitted: Boolean(note[flag]) };
     const comment = typeof payload.comment === "string" ? payload.comment.replace(/\s+/g, " ").trim() : "";
     if (payload.action !== "submitReview" || typeof payload.consent !== "boolean" || !validReview_(payload.stars, comment)) {
       return failure_("INVALID_REVIEW", "Elige de 1 a 5 estrellas y escribe hasta 240 caracteres sin datos personales, códigos ni enlaces.");
@@ -530,17 +559,24 @@ function handleReview_(payload) {
     const book = sheet.getParent();
     const reviews = book.getSheetByName(REVIEWS.SHEET)
       ? prepareOperationsSheet_(book, REVIEWS.SHEET, REVIEWS.HEADERS) : prepareReviews_(book);
-    const role = recipient ? "Destinatario" : "Remitente";
-    // Si una ejecución anterior guardó la fila pero no la nota, no dupliques la opinión.
+    // La referencia aleatoria permite recuperar una escritura interrumpida.
+    // Tras el guardado no se conserva en la solicitud ningún vínculo con el comentario.
+    const pendingKey = flag + "Pending";
     const last = reviews.getLastRow();
     const duplicate = last > 1 && reviews.getRange(2, 2, last - 1, 2).getValues()
-      .some(([id, participant]) => id === payload.id && participant === role);
+      .some(([ref, participant]) => participant === role && Boolean(ref) &&
+        (ref === note[pendingKey] || ref === order.id));
     if (!duplicate) {
+      note[pendingKey] = "R-" + Utilities.getUuid();
+      saveNote_(sheet, index, note);
+      SpreadsheetApp.flush();
       if (last === reviews.getMaxRows()) reviews.insertRowsAfter(last, 1);
-      reviews.getRange(last + 1, 1, 1, REVIEWS.HEADERS.length).setValues([[new Date(), payload.id, role,
+      reviews.getRange(last + 1, 1, 1, REVIEWS.HEADERS.length).setValues([[
+        Utilities.formatDate(new Date(), CONFIG.TIME_ZONE, "yyyy-MM-dd"), note[pendingKey], role,
         payload.stars, sheetText_(comment), payload.consent ? "SI" : "NO", payload.consent ? "PENDIENTE" : "OCULTA"]]);
       SpreadsheetApp.flush();
     }
+    delete note[pendingKey];
     note[flag] = true;
     saveNote_(sheet, index, note);
     return { ok: true, submitted: true };
@@ -1693,6 +1729,7 @@ function diagnosticarWhatsApp() {
     secretoConfigurado: secretConfigured,
     activadorInstalado: ScriptApp.getProjectTriggers().some((trigger) =>
       trigger.getHandlerFunction() === "procesarNotificacionesWhatsapp"),
+    resenasConfiguradas: Boolean(reviewWebhook_()),
     listoParaEnviar: Boolean(n8nConfiguration_())
   };
   console.info(JSON.stringify(result));
@@ -1733,7 +1770,76 @@ function sendN8nNotification_(book, order, note, configuration) {
 }
 
 // La solicitud ya está guardada cuando este activador envía el webhook. Ningún fallo retrasa al cliente.
+function reviewWebhook_() {
+  const url = String(PropertiesService.getScriptProperties().getProperty("N8N_REVIEWS_WEBHOOK_URL") || "").trim();
+  if (!url || !officialNotices_()) return null;
+  const config = n8nConfiguration_();
+  if (!config || url !== config.url.split("/webhook/")[0] + "/webhook/transferencias-resenas") return null;
+  return { url, secret: config.secret };
+}
+
+function claimReviewInvite_(id, role) {
+  const sheet = getSheet_();
+  const index = findRow_(sheet, id);
+  if (!index) return null;
+  const note = readNote_(sheet, index);
+  const queue = note.reviewOutreach;
+  if (note.samplePayment || queue?.[role] !== "pending") return null;
+  const order = readOrder_(sheet, index);
+  if (order.id !== id) return null;
+  const phone = role === "sender" ? String(order.senderPhone).replace(/^'/, "") : queue.recipientPhone;
+  if (role === "recipient") delete queue.recipientPhone;
+  const age = Date.now() - Date.parse(note.completedAt);
+  if (order.status !== STATUSES[2] || note[role + "Reviewed"] || !(age >= 0 && age < REVIEWS.INVITATION_MS) || !PHONE_PATTERN.test(phone)) {
+    queue[role] = "skipped";
+    saveNote_(sheet, index, note);
+    return null;
+  }
+  const invitation = Utilities.getUuid().replace(/-/g, "");
+  if (!note.reviewInvites) note.reviewInvites = {};
+  note.reviewInvites[role] = { tokenHash: sha256Hex_(invitation), expiresAt: Date.now() + REVIEWS.INVITATION_MS };
+  queue[role] = "sending";
+  saveNote_(sheet, index, note);
+  return { event: "INVITACION_RESENA", role, whatsapp: phone.slice(1), invitation };
+}
+
+function deliverReviewInvite_(config, id, role) {
+  const body = withLock_(() => claimReviewInvite_(id, role));
+  if (!body) return;
+  // La pasarela podría haber aceptado un mensaje aunque se pierda la respuesta.
+  // No repetir automáticamente un envío ambiguo ni mantener el bloqueo durante la red.
+  let accepted = false;
+  try {
+    const response = UrlFetchApp.fetch(config.url, {
+      method: "post", contentType: "application/json", headers: { "x-webhook-secret": config.secret },
+      payload: JSON.stringify(body), muteHttpExceptions: true, followRedirects: false, timeoutSeconds: 15
+    });
+    accepted = response.getResponseCode() >= 200 && response.getResponseCode() < 300 &&
+      JSON.parse(response.getContentText()).accepted === true;
+  } catch { /* Se registra el estado sin datos personales. */ }
+  withLock_(() => {
+    const sheet = getSheet_();
+    const index = findRow_(sheet, id);
+    if (!index) return;
+    const note = readNote_(sheet, index);
+    if (note.reviewInvites?.[role]?.tokenHash !== sha256Hex_(body.invitation)) return;
+    note.reviewOutreach[role] = accepted ? "accepted" : "check";
+    saveNote_(sheet, index, note);
+    if (!accepted) console.warn("REVIEW_WHATSAPP_CHECK · " + role);
+  });
+}
+
 function procesarNotificacionesWhatsapp() {
+  const jobs = [];
+  const config = reviewWebhook_();
+  processOrderNotices_(jobs, config);
+  for (const [id, role] of jobs) {
+    try { deliverReviewInvite_(config, id, role); }
+    catch { console.warn("REVIEW_WHATSAPP_ERROR · " + role); }
+  }
+}
+
+function processOrderNotices_(jobs, reviewConfig) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
   try {
@@ -1755,6 +1861,11 @@ function procesarNotificacionesWhatsapp() {
         note = JSON.parse(notes[i][0] || "{}");
       } catch {
         continue;
+      }
+      if (reviewConfig && note.reviewOutreach && note.completedAt && !note.samplePayment) {
+        for (const role of ["sender", "recipient"]) {
+          if (jobs.length < 4 && note.reviewOutreach[role] === "pending") jobs.push([id, role]);
+        }
       }
       const notification = note.whatsappNotification;
       if (notification?.status !== "pending") continue;
@@ -2008,8 +2119,10 @@ function parseRequest_(event) {
   } catch {
     invalid_("La solicitud debe contener JSON válido.");
   }
+  const reviewLink = ["checkReview", "submitReview"].includes(payload?.action) && payload.id === undefined &&
+    typeof payload.invitation === "string" && KEY_PATTERN.test(payload.invitation);
   if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-      (payload.action !== "diagnostic" && !PILOT.CONTROL_ACTIONS.includes(payload.action) &&
+      (!reviewLink && payload.action !== "diagnostic" && !PILOT.CONTROL_ACTIONS.includes(payload.action) &&
         (typeof payload.id !== "string" || !ID_PATTERN.test(payload.id)))) {
     invalid_("El código de solicitud es inválido.");
   }
@@ -2032,6 +2145,10 @@ function validateOrder_(payload, settings = { paymentMethods: { TODOS: [DEFAULT_
   }
 
   const senderPhone = field_(payload, "senderPhone", "WhatsApp del remitente", 24);
+  const recipientPhone = field_(payload, "recipientPhone", "WhatsApp del destinatario", 24, true);
+  if (recipientPhone && (!PHONE_PATTERN.test(recipientPhone) || payload.recipientReviewConsent !== true)) {
+    invalid_("Revisa el WhatsApp del destinatario y confirma su permiso para recibir la invitación.");
+  }
   const senderEmail = field_(payload, "senderEmail", "correo del remitente", 254);
   const recipientEmail = field_(payload, "recipientEmail", "correo del destinatario", 254, true);
   let accountType = field_(payload, "accountType", "tipo de cuenta", 50);
@@ -2083,7 +2200,7 @@ function validateOrder_(payload, settings = { paymentMethods: { TODOS: [DEFAULT_
     recipientBank,
     accountType,
     accountNumber,
-    recipientEmail
+    recipientEmail, recipientPhone
   };
 }
 

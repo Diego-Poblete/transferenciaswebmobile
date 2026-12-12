@@ -187,6 +187,9 @@ h1:focus { outline: none; }
   border-bottom: 1.5px solid currentColor;
   transform: translateY(-0.12rem) rotate(45deg);
 }
+#recent-transfers-title { margin: 0; }
+#recent-transfers-toggle { width: 100%; justify-content: space-between; font-weight: 700; }
+#recent-transfers-toggle[aria-expanded="true"] .chevron,
 .header-button[aria-expanded="true"] .chevron { transform: translateY(0.12rem) rotate(225deg); }
 .lookup-form { margin-top: 0.75rem; }
 .lookup-form label { display: block; margin-bottom: 0.4rem; font-size: 0.875rem; }
@@ -1074,7 +1077,20 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 }
 
 /* La confirmación visual acompaña al estado registrado en el servidor. */
-.wizard[aria-busy="true"] #next::after {
+#wizard-progress {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin: .72rem var(--gutter) 0;
+  padding: .7rem .85rem;
+  background: var(--amber-tint);
+  color: var(--amber-light);
+  border-radius: var(--radius-control);
+  font-size: .9rem;
+  line-height: 1.4;
+}
+#wizard-progress::before {
+  flex: none;
   content: "";
   width: 1rem;
   height: 1rem;
@@ -1161,7 +1177,7 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .is-confirming .motion-seal::after { animation-delay: .48s; }
 
 @media (prefers-reduced-motion: reduce) {
-  #welcome-motion, .wizard-flow, .motion-dots, .wizard[aria-busy="true"] #next::after { display: none; }
+  #welcome-motion, .wizard-flow, .motion-dots, #wizard-progress::before { display: none; }
   #payment-confirmed, #payment-confirmed::before, .motion-seal svg, .motion-seal path,
   .motion-seal::before, .motion-seal::after, .is-registered .deposit-card, .is-registered .deposit-card::before,
   .is-registered #deposit-pending { animation: none !important; }

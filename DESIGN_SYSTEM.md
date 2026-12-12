@@ -74,7 +74,9 @@ Durante la comprobación inicial, la portada pública muestra sus botones y un m
 
 El menú de cuenta coloca **Mis datos**, **Destinatarios** y **Mis envíos** en una barra accesible con controles táctiles y navegación por flechas. Usa tarjetas `.card.glass-surface` para cada destinatario y envío. El selector de agenda conserva los desplegables de banco y el diseño del formulario de destino.
 
-Con sesión iniciada, el indicador del formulario muestra **Transferencia** y **Destinatario**. La acción **Revisar mis datos personales** abre la edición del remitente con foco en su encabezado. Debajo de los datos de pago se reutilizan las tarjetas de **Mis envíos** para mostrar las cinco solicitudes más recientes.
+Con sesión iniciada, el indicador del formulario muestra **Transferencia** y **Destinatario**. La acción **Revisar mis datos personales** abre la edición del remitente con foco en su encabezado. Debajo de los datos de pago, **Tus últimos envíos** empieza cerrado. El botón nativo `#recent-transfers-toggle` conserva el foco, alterna `aria-expanded` y despliega `#recent-transfers-panel` con hasta cinco tarjetas de **Mis envíos**. Al cerrar, se vacía la lista.
+
+En el registro, `#wizard-progress` es un estado informativo en ámbar con texto y un indicador giratorio. Con movimiento reducido queda el texto estático. Reserva `#wizard-message` y el rojo para errores. La invitación opcional del destinatario mantiene el mismo selector de prefijo que el remitente y un permiso independiente de la agenda. Las reseñas se publican sin identidad, con autorización explícita y moderación.
 
 El resultado de una prueba aparece encima de la cuenta ficticia. Usa `.glass-surface` y una lista semántica para el medio, la condición, el tramo y la prioridad. Muestra el estado por texto e insignia. En pantallas pequeñas, permite que los identificadores largos se ajusten dentro de la tarjeta.
 

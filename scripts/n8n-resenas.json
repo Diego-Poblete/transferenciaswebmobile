@@ -1,0 +1,115 @@
+{
+  "name": "Transferencias Express · Reseñas al completar el envío",
+  "nodes": [
+    {
+      "name": "1. Recibir invitación",
+      "id": "d18ef839-0511-4377-86b8-08107fcabda3",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "transferencias-resenas",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "737ce205-fce7-432f-96eb-a8c849797374"
+    },
+    {
+      "name": "2. Preparar invitación",
+      "id": "432d978d-6443-4788-a47b-c61e75905e76",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const data = $input.first().json.body;\nif (data?.event !== 'INVITACION_RESENA' || !['sender', 'recipient'].includes(data.role) ||\n    typeof data.whatsapp !== 'string' || !/^[1-9][0-9]{6,14}$/.test(data.whatsapp) ||\n    typeof data.invitation !== 'string' || !/^[0-9a-f]{32}$/.test(data.invitation)) {\n  throw new Error('Invitación inválida');\n}\nconst question = data.role === 'sender'\n  ? '¿Cómo fue tu experiencia al enviar dinero?'\n  : '¿Cómo fue tu experiencia al recibir dinero?';\nconst text = [\n  '¡Gracias por confiar en *Transferencias Express*!',\n  question + ' ¿Qué podríamos mejorar?',\n  'Tu opinión es voluntaria. Solo publicaremos tu reseña de forma anónima y con tu autorización. Para proteger tus datos, evita incluir nombres, teléfonos o información bancaria.',\n  'Deja tu comentario aquí. El enlace es personal y dura 7 días.',\n  'https://transferenciaswebmobile.pages.dev/#resena=' + data.invitation\n].join('\\n\\n');\nreturn [{ json: { number: data.whatsapp, text } }];"
+      },
+      "position": [
+        270,
+        0
+      ]
+    },
+    {
+      "name": "3. Enviar por WhatsApp",
+      "id": "75d82118-8fd3-45dd-abf9-408911594ad3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://evolution-api:8080/message/sendText/transferencias-op",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { number: $json.number, text: $json.text, linkPreview: false } }}",
+        "options": {
+          "timeout": 11000
+        }
+      },
+      "position": [
+        540,
+        0
+      ]
+    },
+    {
+      "name": "4. Confirmar aceptación",
+      "id": "3c1deee2-2cc4-46d5-9168-6f81bcd75830",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if (!$input.first().json.key?.id) throw new Error('Falta la confirmación de la pasarela');\nreturn [{ json: { accepted: true } }];"
+      },
+      "position": [
+        810,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "1. Recibir invitación": {
+      "main": [
+        [
+          {
+            "node": "2. Preparar invitación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Preparar invitación": {
+      "main": [
+        [
+          {
+            "node": "3. Enviar por WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Enviar por WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "4. Confirmar aceptación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

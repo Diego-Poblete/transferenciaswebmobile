@@ -21,6 +21,27 @@ const auth = read("auth.js");
   })));
   assert.deepEqual(execute({ ...body, operador: { whatsapp: body.operador.whatsapp } }), []);
 }
+{
+  const flow = JSON.parse(read("scripts/n8n-resenas.json"));
+  const [trigger, prepare, send, confirm] = flow.nodes;
+  assert.equal(trigger.parameters.authentication, "headerAuth");
+  assert.equal(send.parameters.genericAuthType, "httpHeaderAuth");
+  assert.equal(flow.settings.saveDataSuccessExecution, "none");
+  const render = new Function("$input", prepare.parameters.jsCode);
+  const body = { event: "INVITACION_RESENA", whatsapp: "15550001000", invitation: "a".repeat(32) };
+  const execute = (role) => render({ first: () => ({ json: { body: { ...body, role } } }) })[0].json;
+  assert.throws(() => execute("operator"));
+  for (const role of ["sender", "recipient"]) {
+    const { text, number } = execute(role);
+    assert.equal(number, body.whatsapp);
+    assert.ok(text.includes(role === "sender" ? "enviar dinero" : "recibir dinero"));
+    assert.ok(text.includes("anónima") && text.includes("#resena=" + body.invitation));
+    assert.ok(!text.includes(number));
+  }
+  const ack = new Function("$input", confirm.parameters.jsCode);
+  assert.throws(() => ack({ first: () => ({ json: {} }) }));
+  assert.equal(ack({ first: () => ({ json: { key: { id: "test" } } }) })[0].json.accepted, true);
+}
 // El correo puede abrirse en otra pestaña del mismo navegador.
 {
   const createStorage = () => {
@@ -377,6 +398,14 @@ new vm.Script(backend + `
     recipientDocument: "DOC-PRIVADO", accountNumber: "000010001", senderPhone: "+56900000000",
     originCountry: "Chile", accountType: "Cuenta Corriente"
   };
+  const inputOrder = { ...order, originCountry: "CL", destinationCountry: "VE",
+    quoteDay: "2026-12-12", rate: 1, senderDocument: "DOC-DEMO" };
+  assert.equal(validateOrder_(inputOrder).recipientPhone, "");
+  const contact = { ...inputOrder, recipientPhone: "+15550001000" };
+  assert.throws(() => validateOrder_(contact));
+  assert.throws(() => validateOrder_({ ...contact, recipientReviewConsent: "true" }));
+  assert.throws(() => validateOrder_({ ...contact, recipientReviewConsent: true, recipientPhone: "123" }));
+  assert.equal(validateOrder_({ ...contact, recipientReviewConsent: true }).recipientPhone, contact.recipientPhone);
   const usd = priceOrder_(order, { rate: 1, commissionPercent: percent, usdRate: 0.001 });
   assert.equal(usd, 102);
   assert.equal(order.originAmount, 100000);
@@ -451,7 +480,11 @@ new vm.Script(backend + `
     assert.equal(post({ ...sender, stars: 4.5 }).ok, false);
     assert.equal(post(sender).submitted, true);
     assert.equal(post(lookup).senderReviewed, true);
+    assert.ok(!JSON.stringify(rows[1]).includes(order.id));
+    assert.ok(!JSON.stringify(note).includes(rows[1][1]));
+    // Simular corte después del append y antes de la última escritura de la nota.
     delete note.senderReviewed;
+    note.senderReviewedPending = rows[1][1];
     assert.equal(post({ ...sender, consent: true }).submitted, true);
     assert.equal(rows.length, 2);
     assert.equal(rows[1][5], "NO");
@@ -481,6 +514,24 @@ new vm.Script(backend + `
     assert.deepEqual(list(), [{ role: "Destinatario", stars: 3, comment: rating.comment }]);
     rows[2][6] = "OCULTA";
     assert.equal(list().length, 0);
+    const savedSheet = getSheet_;
+    otherNote.reviewInvites = {};
+    getSheet_ = () => ({ getParent: () => book, getLastRow: () => 3,
+      getRange: () => ({ getNotes: () => [[JSON.stringify(note)], [JSON.stringify(otherNote)]] }) });
+    for (const role of ["sender", "recipient"]) {
+      const key = (role === "sender" ? "c" : "d").repeat(32);
+      otherNote.reviewInvites[role] = { tokenHash: sha256Hex_(key), expiresAt: Date.now() + 60000 };
+      const entry = { action: "submitReview", invitation: key, comment: "Muy claro.", stars: 5, consent: false };
+      assert.equal(post(entry).submitted, true);
+      assert.equal(post(entry).submitted, true);
+      assert.equal(rows[rows.length - 1][2], role === "sender" ? "Remitente" : "Destinatario");
+    }
+    assert.equal(rows.length, 5);
+    assert.ok(!JSON.stringify(rows).includes(otherId));
+    getSheet_ = savedSheet;
+    delete otherNote.reviewInvites;
+    delete otherNote.senderReviewed;
+    delete otherNote.recipientReviewed;
     sheets.delete(REVIEWS.SHEET);
   }
 
@@ -836,5 +887,60 @@ new vm.Script(backend + `
   procesarNotificacionesWhatsapp();
   assert.equal(webhookCalls.length, 3);
   assert.ok(webhookIncidents.includes("N8N_CONFIG_ERROR"));
+
+  // La invitación solo se genera en el cierre de operaciones nuevas y oficiales.
+  props.setProperty("N8N_WEBHOOK_SECRET", "clave-simulada");
+  props.setProperty("N8N_REVIEWS_WEBHOOK_URL", "https://otro.example.test/webhook/transferencias-resenas");
+  props.setProperty(CONFIG.OFFICIAL_FROM_PROPERTY, "2026-01-01T00:00:00Z");
+  assert.equal(reviewWebhook_(), null);
+  props.setProperty("N8N_REVIEWS_WEBHOOK_URL", "https://n8n.example.test/webhook/transferencias-resenas");
+  assert.equal(diagnosticarWhatsApp().resenasConfiguradas, true);
+  let serial = 0;
+  Utilities.getUuid = () => String(++serial).padStart(32, "0");
+  webhookNote = { reviewOutreach: { recipientPhone: "+15550001000" } };
+  findRow_ = (_, id) => id === webhookId ? 2 : 0;
+  readNote_ = () => webhookNote;
+  const invitations = [];
+  UrlFetchApp.fetch = (url, options) => {
+    assert.equal(url, props.getProperty("N8N_REVIEWS_WEBHOOK_URL"));
+    assert.equal(options.headers["x-webhook-secret"], "clave-simulada");
+    const body = JSON.parse(options.payload);
+    invitations.push(body);
+    assert.deepEqual(Object.keys(body).sort(), ["event", "invitation", "role", "whatsapp"]);
+    if (body.role === "recipient") throw new Error("timeout");
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ accepted: true }) };
+  };
+  webhookOrder.status = STATUSES[1];
+  onEditInstallable(closing);
+  procesarNotificacionesWhatsapp();
+  assert.equal(invitations.length, 0);
+  webhookOrder.status = STATUSES[2];
+  onEditInstallable(closing);
+  procesarNotificacionesWhatsapp();
+  onEditInstallable(closing);
+  procesarNotificacionesWhatsapp();
+  assert.equal(invitations.length, 2);
+  assert.equal(invitations[0].whatsapp, "56912345678");
+  assert.equal(invitations[1].whatsapp, "15550001000");
+  assert.equal(webhookNote.reviewOutreach.sender, "accepted");
+  assert.equal(webhookNote.reviewOutreach.recipient, "check");
+  assert.equal(webhookNote.reviewOutreach.recipientPhone, undefined);
+  for (const { role, invitation } of invitations) {
+    const req = { action: "checkReview", invitation };
+    assert.equal(post(req).role, role === "sender" ? "Remitente" : "Destinatario");
+    assert.equal(post({ ...req, action: "inviteReview" }).ok, false);
+    assert.equal(post({ ...req, receiptToken: invitation }).ok, false);
+    assert.equal(hasTrackingAccess_(webhookNote, invitation), false);
+    webhookNote.reviewInvites[role].expiresAt = Date.now() - 1;
+    assert.equal(post(req).ok, false);
+  }
+  webhookOrder.status = STATUSES[1];
+  onEditInstallable(closing);
+  assert.equal(webhookNote.reviewInvites, undefined);
+  webhookOrder.status = STATUSES[2];
+  onEditInstallable(closing);
+  procesarNotificacionesWhatsapp();
+  assert.equal(invitations.length, 2);
+
 `, { filename: "Code.gs" }).runInContext(context);
 console.log("Versión, operación, seguimiento, recuperación, correo y webhook n8n correctos.");

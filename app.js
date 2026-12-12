@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.12.2";
+const WEB_RELEASE = "2026.12.12.3";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -130,7 +130,7 @@ const DRAFT_FIELDS = [
   "sender-name", "sender-document", "sender-nationality", "sender-email", "sender-phone",
   "phone-country", "origin", "destination", "amount", "origin-bank", "payer-name", "payer-email",
   "reference", "recipient-name", "recipient-document", "recipient-bank", "recipient-bank-ve",
-  "recipient-account", "recipient-email"
+  "recipient-account", "recipient-email", "recipient-phone-country", "recipient-phone"
 ];
 const DRAFT_ACCOUNT_GROUPS = ["account-type", "account-type-ve"];
 const ID_PATTERN = /^TRF-\d{8}-\d{4}$/;
@@ -571,10 +571,12 @@ function populateSelectors() {
     const phoneOption = new Option(`${country.flag} ${country.prefix}`, code);
     phoneOption.setAttribute("aria-label", `${country.name} ${country.prefix}`);
     phoneCountrySelect.add(phoneOption);
+    $("recipient-phone-country").add(phoneOption.cloneNode(true));
   }
   originSelect.value = DEFAULT_ORIGIN_COUNTRY;
   destinationSelect.value = "VE";
   phoneCountrySelect.value = suggestedPhoneCountry;
+  resetReviewContact();
   updateCountryLabels();
 }
 
@@ -631,8 +633,10 @@ async function getSiteSettings() {
         siteSettings = {
           paymentMethods: result.paymentMethods, manualRates: result.manualRates,
           rateSources: result.rateSources || {}, commissionPercent: result.commissionPercent ?? 0,
-          samplePaymentSupported: result.samplePaymentSupported === true
+          samplePaymentSupported: result.samplePaymentSupported === true,
+          reviewWhatsApp: result.reviewWhatsApp === true
         };
+        syncReviewContact();
       } else {
         reportDiagnostic("CONFIG_ERROR", "cotizacion");
       }
@@ -884,9 +888,30 @@ function emailIsValid(input) {
   return !value ? !input.required : input.validity.valid && EMAIL_PATTERN.test(value);
 }
 
-function readPhone() {
-  const country = COUNTRIES[phoneCountrySelect.value];
-  const value = $("sender-phone").value.trim();
+function syncReviewContact() {
+  $("review-contact").hidden = samplePaymentMode || !(previewMode || siteSettings.reviewWhatsApp);
+}
+
+function resetReviewContact() {
+  syncReviewContact();
+  $("recipient-phone-country").value = destinationSelect.value;
+  $("recipient-phone").value = "";
+  updateReviewPermission();
+}
+
+function updateReviewPermission() {
+  $("recipient-permission").hidden = !$("recipient-phone").value.trim();
+  $("recipient-review-consent").checked = false;
+}
+
+function readRecipientPhone() {
+  if ($("review-contact").hidden || !$("recipient-phone").value.trim()) return "";
+  return readPhone($("recipient-phone"), $("recipient-phone-country"));
+}
+
+function readPhone(input = $("sender-phone"), selector = phoneCountrySelect) {
+  const country = COUNTRIES[selector.value];
+  const value = input.value.trim();
   if (!/^(?:\+|00)?[\d().\s-]+$/.test(value)) return null;
   const prefix = country.prefix.slice(1);
   let digits = value.replace(/\D/g, "");
@@ -896,7 +921,7 @@ function readPhone() {
     digits = digits.slice(prefix.length);
   } else if (!country.phoneLengths.includes(digits.length) && digits.startsWith(prefix)) {
     digits = digits.slice(prefix.length);
-  } else if (phoneCountrySelect.value === "VE" && digits.length === 11 && digits.startsWith("0")) {
+  } else if (selector.value === "VE" && digits.length === 11 && digits.startsWith("0")) {
     digits = digits.slice(1);
   }
   return country.phoneLengths.includes(digits.length) ? `+${prefix}${digits}` : null;
@@ -916,7 +941,8 @@ function showWizardMessage(message = "", target) {
 function clearFieldErrors() {
   for (const input of wizard.querySelectorAll('[aria-invalid="true"]')) {
     input.removeAttribute("aria-invalid");
-    input.removeAttribute("aria-describedby");
+    if (input.id === "recipient-phone") input.setAttribute("aria-describedby", "review-contact-help");
+    else input.removeAttribute("aria-describedby");
   }
   showWizardMessage();
 }
@@ -984,6 +1010,16 @@ function validateFields(index) {
     }
     if (!ve && selectedAccountType() !== WALLET_TYPE && !/^\d[\d -]*$/.test(value)) {
       showWizardMessage("Ingresa un número de cuenta válido.", account);
+      return false;
+    }
+    const phone = readRecipientPhone();
+    if (phone === null) {
+      showWizardMessage("Revisa el WhatsApp del destinatario y su prefijo, o déjalo vacío.", $("recipient-phone"));
+      return false;
+    }
+    if (phone && !$("recipient-review-consent").checked) {
+      $("recipient-permission").hidden = false;
+      showWizardMessage("Confirma que tienes permiso o borra el WhatsApp del destinatario.", $("recipient-review-consent"));
       return false;
     }
     if (!emailIsValid($("recipient-email"))) {
@@ -1112,7 +1148,7 @@ function openReview() {
     ["Destinatario", [
       ["Nombre", value("recipient-name")], ["Documento", value("recipient-document")], ["Banco", selectedRecipientBank()],
       ["Método de recepción", selectedAccountType()], [$("account-label").textContent, value("recipient-account")],
-      ["Correo", value("recipient-email")]
+      ["Correo", value("recipient-email")], ["WhatsApp para la reseña", readRecipientPhone()]
     ]]
   ];
   $("review-sections").replaceChildren(...sections.map(([title, fields], index) => {
@@ -1207,11 +1243,20 @@ function buildPayload(attempt, usdRate) {
     deliveryMethod: ve ? accountType : "",
     accountType: ve ? (accountType === PAYMENT_MOBILE_VE ? WALLET_TYPE : "Cuenta Corriente") : accountType,
     accountNumber: value("recipient-account"),
-    recipientEmail: value("recipient-email")
+    recipientEmail: value("recipient-email"),
+    ...(readRecipientPhone() && $("recipient-review-consent").checked
+      ? { recipientPhone: readRecipientPhone(), recipientReviewConsent: true } : {})
   };
 }
 
+function showWizardProgress(message = "") {
+  if (message) showWizardMessage();
+  $("wizard-progress").textContent = message;
+  $("wizard-progress").hidden = !message;
+}
+
 function setSubmitting(value) {
+  showWizardProgress(value ? (pendingAttempt ? "Verificando el registro de tu solicitud…" : "Estamos registrando tu solicitud…") : "");
   submitting = value;
   $("logout-btn").disabled = value || Boolean(pendingAttempt);
   $("next").disabled = value;
@@ -1221,7 +1266,7 @@ function setSubmitting(value) {
   $("home-link").setAttribute("aria-disabled", String(value));
   wizard.setAttribute("aria-busy", String(value));
   panels[2].inert = value || Boolean(pendingAttempt);
-  $("next").textContent = value ? "Registrando…"
+  $("next").textContent = value ? (pendingAttempt ? "Verificando…" : "Registrando…")
     : step === 0 && accountUser ? "Confirmar mis datos"
       : step < panels.length - 1 ? "Continuar"
       : pendingAttempt ? "Verificar registro" : "Revisar solicitud";
@@ -1287,7 +1332,8 @@ async function submitRegistration(attempt, verifyFirst) {
   const result = await postRegistration(attempt);
   if (isDefinitiveRegistration(result, attempt)) return result;
 
-  showWizardMessage(`Estamos verificando si se guardó la solicitud ${attempt.id}…`);
+  showWizardProgress("Estamos verificando el registro de tu solicitud…");
+  $("next").textContent = "Verificando…";
   if (!verifyFirst && result?.code === "SERVER_ERROR") {
     // Replay also lets Apps Script finish any notifications left pending after saving.
     const replay = await postRegistration(attempt, 12000);
@@ -2313,6 +2359,7 @@ function applyProfile(profile) {
     [phoneCountrySelect, profile.prefix]]) {
     if (Array.from(select.options).some((option) => option.value === value)) select.value = value;
   }
+  resetReviewContact();
   const destination = destinationSelect.value;
   if (destination === "VE") {
     if (BANKS_VE.some(([code]) => code === profile.bank)) $("recipient-bank-ve").value = profile.bank;
@@ -2407,6 +2454,8 @@ function resetWizard(withPreviewData = previewMode) {
   wizard.reset();
   originSelect.value = DEFAULT_ORIGIN_COUNTRY;
   destinationSelect.value = "VE";
+  resetReviewContact();
+  setRecentExpanded(false);
   phonePrefixEdited = false;
   phoneCountrySelect.value = suggestedPhoneCountry;
   pendingAttempt = null;
@@ -2446,7 +2495,7 @@ function saveWizardDraft() {
     sessionStorage.setItem(WIZARD_DRAFT_KEY, JSON.stringify({
       step, fields, accounts, acceptedQuote, pendingAttempt, pendingAccountContext, formSubmitted, phonePrefixEdited,
       owner: accountUser?.id || null, senderEditReturnStep, saveRecipient: $("save-recipient-toggle").checked,
-      reviewOpen: $("review-dialog").open
+      reviewConsent: $("recipient-review-consent").checked, reviewOpen: $("review-dialog").open
     }));
   } catch {
     // A blocked storage area must not interrupt an application.
@@ -2472,6 +2521,9 @@ function restoreWizardDraft() {
       if (Array.from(field.options).some((option) => option.value === value)) field.value = value;
     } else if (field.maxLength < 0 || value.length <= field.maxLength) field.value = value;
   }
+  if (!draft.fields["recipient-phone-country"]) $("recipient-phone-country").value = destinationSelect.value;
+  updateReviewPermission();
+  $("recipient-review-consent").checked = draft.reviewConsent === true && !$("recipient-permission").hidden;
   for (const name of DRAFT_ACCOUNT_GROUPS) {
     const match = Array.from(wizard.querySelectorAll(`input[name="${name}"]`))
       .find((radio) => radio.value === draft.accounts?.[name]);
@@ -2807,7 +2859,7 @@ async function openFeedback(context) {
   $("feedback-submit").disabled = false;
   $("feedback-dismiss").textContent = "Ahora no";
   $("feedback-retry").hidden = true;
-  $("feedback-title").textContent = context.invitation ? "¿Cómo fue recibir el dinero?" : "¿Cómo fue tu envío?";
+  $("feedback-title").textContent = context.invitation ? (previewMode ? "¿Cómo fue recibir el dinero?" : "¿Cómo fue tu experiencia?") : "¿Cómo fue tu envío?";
   $("feedback-intro").textContent = previewMode ? "Vista previa. Tu opinión no se guardará." :
     "Tu opinión es opcional y nos ayuda a mejorar. Solo se publica si lo autorizas.";
   feedbackForm.hidden = !previewMode && Boolean(context.invitation);
@@ -2820,9 +2872,10 @@ async function openFeedback(context) {
     const result = await postAppsScript({ action: "checkReview", ...context }, 15000);
     if (feedbackContext !== context) return;
     if (result?.code === "REVIEW_UNAVAILABLE") {
-      feedbackMessage("La invitación venció o ya no está disponible. Pide otro enlace a quien te envió el dinero.", true);
+      feedbackMessage("La invitación venció o ya no está disponible.", true);
     } else if (result?.ok && result.submitted === true) finishFeedback(context);
     else if (result?.ok && result.submitted === false) {
+      $("feedback-title").textContent = result.role === "Remitente" ? "¿Cómo fue tu envío?" : "¿Cómo fue recibir el dinero?";
       feedbackMessage("");
       feedbackForm.hidden = false;
     } else throw new Error();
@@ -2913,13 +2966,14 @@ $("feedback-copy").addEventListener("click", async () => {
 });
 $("feedback-share").addEventListener("click", async () => {
   try {
-    await navigator.share({ text: "¿Cómo fue recibir tu transferencia? Deja tu opinión en Transferencias Express.", url: $("feedback-link").value });
+    await navigator.share({ text: "¿Cómo fue recibir tu transferencia? ¿Qué podríamos mejorar? Solo publicaremos tu reseña de forma anónima y con tu permiso.", url: $("feedback-link").value });
   } catch (error) {
     if (error.name !== "AbortError") showProfileStatus("feedback-invite-status", "Copia el enlace para compartirlo.", true);
   }
 });
 
 function openReviewInvitation(invitation) {
+  if (RECEIPT_TOKEN_PATTERN.test(invitation)) return void openFeedback({ invitation });
   const [id, token, extra] = invitation.split(".");
   if (ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(token) && extra === undefined) {
     void openFeedback({ id, invitation: token });
@@ -3010,7 +3064,7 @@ function enterAccount(user) {
     syncAccountControls();
     if (!wizard.hidden) autofillSender();
     void refreshAccountData();
-    void refreshRecentTransfers();
+    setRecentExpanded(false);
   }
   $("login-modal").close();
   $("register-modal").close();
@@ -3034,9 +3088,7 @@ function closeAccountSession(focus = true) {
   $("account-data-form").reset();
   $("account-recipients-list").replaceChildren();
   $("account-history-list").replaceChildren();
-  $("recent-transfers-list").replaceChildren();
-  $("recent-transfers-status").textContent = "";
-  ++recentTransfersRequest;
+  setRecentExpanded(false);
   try { localStorage.removeItem(LAST_TRACKING_KEY); } catch { /* El almacenamiento puede estar bloqueado. */ }
   syncAccountControls();
   if (!pendingAttempt && !submitting) showAccess(focus);
@@ -3180,6 +3232,7 @@ function useSavedRecipient(recipient, confirmedCountry = false) {
   $("recipient-name").value = recipient.recipient_name;
   $("recipient-document").value = recipient.recipient_document;
   $("recipient-account").value = recipient.account_number;
+  resetReviewContact();
   $("recipient-email").value = recipient.recipient_email || "";
   updateAccountField(true);
   showStep(changedCountry ? 1 : 2);
@@ -3264,7 +3317,19 @@ function renderAccountTransfers() {
   if (!accountTransfers.length) list.textContent = "Todavía no hay envíos guardados en esta cuenta.";
 }
 
+function setRecentExpanded(expanded) {
+  $("recent-transfers-toggle").setAttribute("aria-expanded", String(expanded));
+  $("recent-transfers-panel").hidden = !expanded;
+  ++recentTransfersRequest;
+  $("recent-transfers-list").replaceChildren();
+  $("recent-transfers-status").textContent = "";
+  if (expanded) void refreshRecentTransfers();
+}
+
+$("recent-transfers-toggle").addEventListener("click", () => setRecentExpanded($("recent-transfers-panel").hidden));
+
 async function refreshRecentTransfers() {
+  if ($("recent-transfers-panel").hidden) return;
   const uid = accountUser?.id;
   if (!uid || samplePaymentMode || previewMode) return;
   const request = ++recentTransfersRequest;
@@ -3654,6 +3719,9 @@ wizard.addEventListener("animationend", (event) => {
 
 wizard.addEventListener("input", (event) => {
   trackFormStart(event);
+  if (["recipient-phone", "recipient-phone-country", "recipient-name", "recipient-document"].includes(event.target.id)) {
+    updateReviewPermission();
+  }
   if (event.target === amountInput && !event.isComposing) {
     formatAmountInput(event);
     updateCalculator();
@@ -3676,6 +3744,7 @@ wizard.addEventListener("change", (event) => {
     if (choice === CUSTOM_BANK) $("recipient-bank").focus();
   }
   if (event.target.id === "origin-bank") draftPaymentMethod = "";
+  if (event.target === destinationSelect) resetReviewContact();
   if (event.target === originSelect || event.target === destinationSelect) {
     if (event.target === originSelect) {
       if (accountProfile?.default_payment_method) {
@@ -3705,6 +3774,7 @@ $("swap").addEventListener("click", () => {
   if (draftPaymentMethod) $("origin-bank").value = "";
   originSelect.value = destinationSelect.value;
   destinationSelect.value = oldOrigin;
+  resetReviewContact();
   if (COUNTRIES[originSelect.value].decimals === 0) amountInput.value = amountInput.value.split(",")[0];
   formatAmountInput();
   updateCountryLabels();
