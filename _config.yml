@@ -1,0 +1,11 @@
+# GitHub Pages solo necesita la web estática. Los ejemplos de n8n y Supabase
+# en Markdown usan llaves que Jekyll interpretaría como plantillas Liquid.
+exclude:
+  - "*.md"
+  - "*.gs"
+  - "*.sql"
+  - scripts/
+  - tests/
+  - docs/
+  - ai-sandbox/
+  - transferencias-bot/

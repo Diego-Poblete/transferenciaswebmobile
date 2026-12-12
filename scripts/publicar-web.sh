@@ -8,7 +8,8 @@ fail() {
 
 cd -- "$(dirname -- "$0")/.."
 repo='https://github.com/Diego-Poblete/transferenciaswebmobile.git'
-site='https://diego-poblete.github.io/transferenciaswebmobile/'
+site='https://transferenciaswebmobile.pages.dev/'
+preview_site='https://diego-poblete.github.io/transferenciaswebmobile/'
 mode="${1:-publish}"
 
 [[ $# -le 1 && ( "$mode" == publish || "$mode" == --check ) ]] ||
@@ -27,7 +28,7 @@ if ! git merge-base --is-ancestor origin/main HEAD; then
 fi
 
 paths=(
-  index.html qa.html app.js auth.js styles.css 'check (1).svg' assets
+  index.html qa.html app.js auth.js styles.css 'check (1).svg' assets _config.yml
   README_AUTH.md README_PILOTO.md supabase_schema.sql supabase_pilot.sql
   Code.gs TasasBinance.gs AGENTS.md README.md DESIGN_SYSTEM.md OPERACION.md CHANGELOG.md
   tests/operaciones.mjs .github/workflows/operaciones.yml
@@ -63,9 +64,9 @@ if ! git diff --cached --quiet -- "${files[@]}"; then
 fi
 
 if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
-  printf '\nLa web está al día en GitHub.\n'
+  printf '\nLa rama main está al día en GitHub.\nProducción (Cloudflare): %s\nVista de prueba (GitHub Pages): %s\n' "$site" "$preview_site"
   exit 0
 fi
 
 git push origin HEAD:refs/heads/main
-printf '\nGitHub recibió el commit %s. Pages procesa la publicación en %s\n' "$(git rev-parse --short HEAD)" "$site"
+printf '\nGitHub recibió el commit %s. Los despliegues pueden tardar unos minutos.\nProducción (Cloudflare): %s\nVista de prueba (GitHub Pages): %s\n' "$(git rev-parse --short HEAD)" "$site" "$preview_site"
