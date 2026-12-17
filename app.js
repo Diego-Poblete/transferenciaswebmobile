@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.16.2";
+const WEB_RELEASE = "2026.12.16.3";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -1099,6 +1099,7 @@ function showStep(index, focus = true) {
   }
   if (step === 1) void updateQuote();
   if (step === 2) updateAccountField();
+  scheduleWizardReviewToast();
 }
 
 function updateWizardProgress() {
@@ -1270,6 +1271,7 @@ function setSubmitting(value) {
     : step === 0 && accountUser ? "Confirmar mis datos"
       : step < panels.length - 1 ? "Continuar"
       : pendingAttempt ? "Verificar registro" : "Revisar solicitud";
+  scheduleWizardReviewToast();
 }
 
 function showQuoteReview(message) {
@@ -2097,6 +2099,7 @@ function openTracking(id, record = null, receiptToken = "") {
   trackingReceiptToken = ID_PATTERN.test(id) && RECEIPT_TOKEN_PATTERN.test(receiptToken) ? receiptToken : "";
   $("auth-gate").hidden = true;
   wizard.hidden = true;
+  scheduleWizardReviewToast();
   $("tracking").hidden = false;
   $("saved-tracking").hidden = true;
   $("tracking-actions").hidden = false;
@@ -2632,6 +2635,7 @@ function showAccess(focus = true) {
   if (!wizard.hidden) saveWizardDraft();
   leaveTracking();
   wizard.hidden = true;
+  scheduleWizardReviewToast();
   $("saved-tracking").hidden = true;
   $("auth-gate").hidden = false;
   showProfileStatus("access-status", "");
@@ -2647,6 +2651,7 @@ let reviewFrame = 0;
 let reviewPaused = reducedMotion.matches;
 let reviewVisible = false;
 let reviewLoading = false;
+let reviewLoadAttempted = false;
 let reviewItems = [];
 const TEAM_REVIEW_PREFIXES = ["Prueba interna ·", "Ejemplo del equipo ·"];
 const TEAM_REVIEW_FILL_TARGET = 5;
@@ -2743,6 +2748,7 @@ function drawReviews() {
 async function loadCustomerReviews() {
   if (reviewLoading || samplePaymentMode || authMailAction) return;
   reviewLoading = true;
+  reviewLoadAttempted = true;
   try {
     const result = previewMode ? { ok: true, reviews: [
       { role: "Remitente", stars: 5, comment: "Ejemplo de envío. Pude seguir cada etapa desde el celular." },
@@ -2771,11 +2777,86 @@ async function loadCustomerReviews() {
     drawReviews();
   } catch {
     // Las reseñas no condicionan el inicio de sesión ni las transferencias.
+    reviewItems = [];
     $("customer-reviews").hidden = true;
   } finally {
     reviewLoading = false;
+    if (!wizard.hidden) scheduleWizardReviewToast();
   }
 }
+
+const wizardReviewToast = $("wizard-review-toast");
+const REVIEW_TOAST_LAST_SHOWN = "transferencias-express:last-review-toast";
+const REVIEW_TOAST_COOLDOWN = 20 * 60 * 1000;
+let reviewToastShown = false;
+let reviewToastReadyAt = 0;
+let reviewToastTimer;
+let reviewToastHideTimer;
+
+function hideWizardReviewToast() {
+  clearTimeout(reviewToastHideTimer);
+  wizardReviewToast.hidden = true;
+  wizardReviewToast.classList.remove("is-leaving");
+  wizardReviewToast.replaceChildren();
+}
+
+function canShowWizardReviewToast() {
+  if (reviewToastShown || wizard.hidden || step === 0 || document.hidden || submitting ||
+      pendingAttempt || samplePaymentMode || authMailAction || !$("wizard-message").hidden ||
+      !$("lookup-form").hidden || document.querySelector("dialog[open]")) return false;
+  if (!previewMode) {
+    try {
+      const lastShown = Number(localStorage.getItem(REVIEW_TOAST_LAST_SHOWN));
+      if (lastShown && Date.now() - lastShown < REVIEW_TOAST_COOLDOWN) return false;
+    } catch { /* Mantén el límite en memoria si el almacenamiento está bloqueado. */ }
+  }
+  return true;
+}
+
+function scheduleWizardReviewToast() {
+  clearTimeout(reviewToastTimer);
+  if (!wizardReviewToast.hidden) hideWizardReviewToast();
+  if (!canShowWizardReviewToast()) return;
+  if (!reviewLoadAttempted) {
+    void loadCustomerReviews();
+    return;
+  }
+  if (reviewLoading || !reviewItems.length) return;
+  if (!reviewToastReadyAt) {
+    reviewToastReadyAt = Date.now() + (previewMode ? 2000 : 25000 + Math.random() * 15000);
+  }
+  const idleMs = previewMode ? 500 : 5000;
+  reviewToastTimer = setTimeout(showWizardReviewToast, Math.max(idleMs, reviewToastReadyAt - Date.now()));
+}
+
+function showWizardReviewToast() {
+  if (!canShowWizardReviewToast() || !reviewItems.length ||
+      document.activeElement?.matches("input, select, textarea, [contenteditable=true]")) return;
+  const item = reviewItems[Math.floor(Math.random() * reviewItems.length)];
+  const card = reviewCard(previewMode ? { ...item, example: true } : item);
+  if (previewMode) card.querySelector(".review-source").textContent = "Vista previa";
+  card.classList.add("glass-surface-elevated");
+  wizardReviewToast.replaceChildren(card);
+  wizardReviewToast.hidden = false;
+  reviewToastShown = true;
+  if (!previewMode) {
+    try { localStorage.setItem(REVIEW_TOAST_LAST_SHOWN, String(Date.now())); }
+    catch { /* El aviso seguirá limitado a una vez en la página actual. */ }
+  }
+  reviewToastHideTimer = setTimeout(() => {
+    if (reducedMotion.matches) hideWizardReviewToast();
+    else {
+      wizardReviewToast.classList.add("is-leaving");
+      reviewToastHideTimer = setTimeout(hideWizardReviewToast, 250);
+    }
+  }, 7000);
+}
+
+for (const event of ["focusin", "focusout", "close", "visibilitychange"]) {
+  document.addEventListener(event, scheduleWizardReviewToast, true);
+}
+window.addEventListener("pointerdown", scheduleWizardReviewToast, { passive: true });
+window.addEventListener("scroll", scheduleWizardReviewToast, { passive: true });
 
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(([entry]) => {

@@ -4,7 +4,7 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.16.2** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.16.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
 
 ### Reseñas de clientes
 
@@ -18,7 +18,7 @@ Para otra planilla, **instalarTriggers** prepara la pestaña si falta. La primer
 
 ### Agregar pruebas internas desde la hoja
 
-Con la versión web **2026.12.16.2** publicada, abre la pestaña **Reseñas** y escribe en la primera fila vacía debajo de los encabezados. Puedes hacerlo sin crear una transferencia. [Abrir la pestaña Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403)
+Abre la pestaña **Reseñas** y escribe en la primera fila vacía debajo de los encabezados. Puedes hacerlo sin crear una transferencia. [Abrir la pestaña Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403)
 
 | Columna | Qué escribir |
 | --- | --- |
@@ -34,9 +34,13 @@ En E puedes escribir, por ejemplo, `Prueba interna · Puedes revisar el estado d
 
 Después de guardar la fila, recarga la portada. Las reseñas de clientes aparecen primero. Si hay menos de cinco, la web completa los espacios con pruebas internas. Al llegar a cinco reseñas de clientes, los ejemplos dejan de mostrarse automáticamente. Solo las reseñas de clientes cuentan para el promedio y el total mostrado. Cada cambio de filas se refleja al recargar.
 
-### Comparar las dos animaciones de reseña
+### Ver reseñas durante el formulario
 
-Abre el archivo local `docs/animations-preview.html` y elige **Reseña desde la derecha** o **Reseña desde arriba**. En ajustes, usa **Quién está usando la app** para alternar entre invitado y sesión iniciada. Cada repetición toma un ejemplo al azar. Los controles permiten cambiar el ancho, la duración y simular movimiento reducido. Estas animaciones se prueban en el laboratorio antes de elegir la variante para el formulario real.
+Con la web **2026.12.16.3** publicada, una tarjeta al azar de **Reseñas** aparece desde la derecha en el paso **Transferencia** o **Destinatario**. Esto funciona para invitados y usuarios con sesión iniciada. En cada visita puede aparecer una vez, tras esperar entre 25 y 40 segundos y encontrar cinco segundos sin interacción. Dura siete segundos y vuelve a quedar disponible en otra visita al cabo de 20 minutos en el mismo navegador.
+
+Para comprobarla rápido, abre la vista previa de cotización y espera unos dos segundos. Esta vista usa datos ficticios y no consume el intervalo del formulario real. [Abrir vista previa de cotización](https://transferenciaswebmobile.pages.dev/?preview=cotizacion)
+
+El archivo local `docs/animations-preview.html` conserva las opciones **Reseña desde la derecha** y **Reseña desde arriba**. En **Quién está usando la app** puedes alternar entre invitado y sesión iniciada.
 
 ### Activar las invitaciones por WhatsApp al terminar
 

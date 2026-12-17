@@ -554,6 +554,42 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .review-source { color: var(--text-secondary); font-size: 0.78rem; }
 .review-stars { color: var(--amber-gold); font-size: 1.1rem; letter-spacing: 0.09em; }
 .review-card blockquote { margin: 0; font-size: 0.98rem; line-height: 1.5; }
+.wizard-review-toast {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+  padding: 0.6rem var(--gutter);
+  pointer-events: none;
+}
+.wizard-review-toast .review-card {
+  width: min(100%, 16.5rem);
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-control);
+  animation: wizard-review-in 0.32s var(--ease-spring) both;
+}
+.wizard-review-toast.is-leaving .review-card { animation: wizard-review-out 0.25s ease-in both; }
+.wizard-review-toast .review-byline { gap: 0.25rem 0.45rem; margin-bottom: 0.4rem; font-size: 0.8rem; }
+.wizard-review-toast .review-source { font-size: 0.73rem; }
+.wizard-review-toast .review-stars { font-size: 0.86rem; }
+.wizard-review-toast blockquote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+@keyframes wizard-review-in {
+  from { opacity: 0; transform: translateX(calc(100% + var(--gutter))); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes wizard-review-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(calc(100% + var(--gutter))); }
+}
 .reviews-rail blockquote {
   display: -webkit-box;
   -webkit-line-clamp: 4;
@@ -1189,6 +1225,7 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .is-confirming .motion-seal::after { animation-delay: .48s; }
 
 @media (prefers-reduced-motion: reduce) {
+  .wizard-review-toast .review-card, .wizard-review-toast.is-leaving .review-card { animation: none; }
   #welcome-motion, .wizard-flow, .motion-dots, #wizard-progress::before { display: none; }
   #payment-confirmed, #payment-confirmed::before, .motion-seal svg, .motion-seal path,
   .motion-seal::before, .motion-seal::after, .is-registered .deposit-card, .is-registered .deposit-card::before,
