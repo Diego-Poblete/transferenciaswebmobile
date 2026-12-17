@@ -66,6 +66,8 @@ La barra inferior `.action-bar.tracking-bar` usa cristal reforzado con `--glass-
 
 Las opiniones de la portada usan `.review-card` sobre `.card.glass-surface`. El carrusel `#reviews-rail` permite deslizar, pausar y leer las tarjetas completas en `#reviews-list`. Las copias visuales se excluyen del árbol accesible. Con movimiento reducido se omiten las copias y el desplazamiento automático. `#feedback-dialog` conserva los cinco controles de selección nativos, foco visible y permiso de publicación opcional, desmarcado al abrir.
 
+El rol combina texto con un avión de papel para **Remitente** y una bandeja de entrada para **Destinatario**. El icono decorativo usa el mismo ámbar en ambos casos. Las entradas temporales llevan la etiqueta **Prueba interna** y se muestran sin estrellas. En el Motion Lab, las dos variantes flotantes usan `.glass-surface-elevated`, mantienen el foco en el formulario y aparecen sin desplazamiento con movimiento reducido.
+
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
 La portada de acceso presenta las opciones de cuenta y envío como invitado en una `.card.glass-surface`. El registro, el inicio de sesión y la recuperación usan diálogos nativos `.glass-modal`, campos `.glass-input` y mensajes `role="status"`. La vista de prueba abre los mismos diálogos sin conectar con el proveedor de identidad.

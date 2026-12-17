@@ -4,7 +4,7 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.12.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.16.2** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
 
 ### Reseñas de clientes
 
@@ -12,14 +12,36 @@ La web de esta versión muestra **Versión web 2026.12.12.3** en el pie. Para re
 2. En un envío real, al llegar a **3 - Transferencia enviada**, abre el seguimiento privado o pulsa **Actualizar estado**. La página visible también comprueba el cierre una vez por minuto hasta 15 veces, sin interrumpir la carga de un archivo. El remitente puede dejar de 1 a 5 estrellas y un comentario de hasta 240 caracteres. Si cierra la ventana, puede usar **Dejar una reseña**.
 3. En **Tu experiencia**, pulsa **Crear invitación al destinatario** y luego **Compartir invitación** o **Copiar invitación**. Envía ese enlace exclusivamente a la persona que recibió el dinero. No compartas el enlace de seguimiento. Quien tenga la invitación puede opinar una sola vez, sin ver el envío. El enlace dura siete días y crear otro invalida el enlace manual anterior. El enlace manual y el de WhatsApp permiten una sola opinión en total por destinatario. No se comprueba su identidad.
 4. En [Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403), revisa **E · Comentario**. Si **F · Autoriza publicación** dice **NO**, el comentario se conserva como privado. No edites el consentimiento. Si dice **SI**, comienza en **PENDIENTE**. Comprueba que no contenga nombres, teléfonos, datos bancarios ni información personal. Aplica el mismo criterio a opiniones positivas y negativas.
-5. Cambia únicamente **G · Estado** a **PUBLICADA** y vuelve a cargar la portada sin sesión para comprobarla. Elige **OCULTA** para retirarla. No hace falta volver a implementar el código. La portada muestra las 30 reseñas publicables más recientes por orden de registro y su promedio. Muestra solo el rol, las estrellas y el comentario. Con una sola reseña la tarjeta queda fija. Con dos o más se activa el desplazamiento.
+5. Cambia únicamente **G · Estado** a **PUBLICADA** y vuelve a cargar la portada sin sesión para comprobarla. Elige **OCULTA** para retirarla. La portada consulta hasta 30 entradas publicadas. Cada reseña de cliente muestra el rol, las estrellas y el comentario. Con una sola tarjeta, queda fija. Con dos o más se activa el desplazamiento.
 
 Para otra planilla, **instalarTriggers** prepara la pestaña si falta. La primera opinión también puede crearla. Conserva el encabezado original de B para que las versiones anteriores puedan leer la hoja. En las reseñas nuevas A guarda el día y B una referencia aleatoria `R-…`, independiente del TRF. Las filas anteriores permanecen intactas. La solicitud guarda si cada persona ya opinó para evitar duplicados. La publicación es anónima. El equipo autorizado puede ver los teléfonos necesarios para el envío, y un comentario podría identificar a su autor por lo que escribe. Mantén la planilla restringida.
+
+### Agregar pruebas internas desde la hoja
+
+Con la versión web **2026.12.16.2** publicada, abre la pestaña **Reseñas** y escribe en la primera fila vacía debajo de los encabezados. Puedes hacerlo sin crear una transferencia. [Abrir la pestaña Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403)
+
+| Columna | Qué escribir |
+| --- | --- |
+| A · Fecha y hora | La fecha de hoy. |
+| B · ID Solicitud | Déjala vacía para una entrada manual. |
+| C · Participante | `Remitente` o `Destinatario`, según la perspectiva del ejemplo. |
+| D · Estrellas | Escribe el número `5` para completar el formato de la hoja. Los ejemplos se muestran sin estrellas. Para una reseña real, escribe la nota que dio la persona, de 1 a 5. |
+| E · Comentario | Empieza con `Prueba interna · ` y añade tu propio texto. Hasta 240 caracteres en total. La web muestra el prefijo como etiqueta. Las filas con el prefijo anterior también se muestran como «Prueba interna». |
+| F · Autoriza publicación | `SI`. Para una reseña real de otra persona, úsalo solo con su autorización. |
+| G · Estado | `PUBLICADA` para mostrarla u `OCULTA` para retirarla. |
+
+En E puedes escribir, por ejemplo, `Prueba interna · Puedes revisar el estado de tu envío desde el celular.` Una opinión auténtica que un cliente te haya enviado por otro canal se puede cargar con las mismas columnas, usando sus palabras y su nota y omitiendo el prefijo de ejemplo.
+
+Después de guardar la fila, recarga la portada. Las reseñas de clientes aparecen primero. Si hay menos de cinco, la web completa los espacios con pruebas internas. Al llegar a cinco reseñas de clientes, los ejemplos dejan de mostrarse automáticamente. Solo las reseñas de clientes cuentan para el promedio y el total mostrado. Cada cambio de filas se refleja al recargar.
+
+### Comparar las dos animaciones de reseña
+
+Abre el archivo local `docs/animations-preview.html` y elige **Reseña desde la derecha** o **Reseña desde arriba**. En ajustes, usa **Quién está usando la app** para alternar entre invitado y sesión iniciada. Cada repetición toma un ejemplo al azar. Los controles permiten cambiar el ancho, la duración y simular movimiento reducido. Estas animaciones se prueban en el laboratorio antes de elegir la variante para el formulario real.
 
 ### Activar las invitaciones por WhatsApp al terminar
 
 1. En n8n crea **otro flujo**. En el menú de tres puntos elige **Import from File** y abre [scripts/n8n-resenas.json](scripts/n8n-resenas.json). Conserva activo el flujo anterior de solicitudes.
-2. En el nodo **1. Recibir invitación** selecciona una credencial **Header Auth**. Usa `x-webhook-secret` como nombre de cabecera y el valor actual de `N8N_WEBHOOK_SECRET` como valor. En el nodo **3. Enviar por WhatsApp** elige otra credencial **Header Auth** con nombre de cabecera `apikey` y la clave de Evolution API. Comprueba que la URL interna corresponde a la misma instancia `transferencias-op` del flujo de solicitudes. Guarda y publica. Para cambiar el texto edita **2. Preparar invitación**. No guardes secretos en el JSON.
+2. En el nodo **1. Recibir invitación** selecciona una credencial **Header Auth**. Usa `x-webhook-secret` como nombre de cabecera y el valor actual de `N8N_WEBHOOK_SECRET` como valor. En el nodo **3. Enviar por WhatsApp** elige otra credencial **Header Auth** con nombre de cabecera `apikey` y la clave de Evolution API. En el servidor AWS actual, usa `http://evolution:8080/message/sendText/transferencias-op`. Es la misma dirección interna que usa el flujo de solicitudes. Guarda y publica. Para cambiar el texto edita **2. Preparar invitación**. No guardes secretos en el JSON.
 3. En la planilla, entra en **Extensiones → Apps Script**. Sustituye el contenido de `Code.gs` por [Code.gs](Code.gs) completo. Guarda. En **Activadores** comprueba que están `onEditInstallable` y `procesarNotificacionesWhatsapp` cada minuto. Ejecuta `instalarTriggers` solo si faltan. En **Implementar → Gestionar implementaciones** selecciona la aplicación web existente, el lápiz, **Nueva versión** y **Implementar**. Conserva el mismo enlace /exec.
 4. Publica la web desde la tarea habitual de VS Code. Comprueba la versión **2026.12.12.3** en el pie. Para activar los envíos, en **Configuración del proyecto → Propiedades del script** agrega `N8N_REVIEWS_WEBHOOK_URL` con la URL de producción del nuevo nodo 1. Con el servidor actual es `https://n8n.18-191-15-189.sslip.io/webhook/transferencias-resenas`. Debe ser el mismo servidor del webhook inicial. Conserva `N8N_WEBHOOK_URL` y `N8N_WEBHOOK_SECRET`. Ejecuta `diagnosticarWhatsApp` y comprueba `resenasConfiguradas` y `activadorInstalado` en `true`. El diagnóstico comprueba configuración local, sin enviar nada. Requiere modo oficial activo con `TRANSFERENCIAS_OFFICIAL_FROM_UTC`. Recarga la web para ver el campo opcional en **Destinatario**.
 5. En una operación nueva con dos números autorizados, escribe el WhatsApp del destinatario, marca el permiso y revisa ambos números. Sin ese dato solo se invita al remitente. Tras verificar que se realizó el envío, marca **3 - Transferencia OK** en C. Espera al siguiente ciclo del activador. No cierres una operación pendiente para probar. Las vistas previas y las cuentas de muestra no envían mensajes. No se recuperan solicitudes anteriores a la activación.

@@ -40,7 +40,7 @@
       "typeVersion": 4.2,
       "parameters": {
         "method": "POST",
-        "url": "http://evolution-api:8080/message/sendText/transferencias-op",
+        "url": "http://evolution:8080/message/sendText/transferencias-op",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,

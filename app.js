@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.12.3";
+const WEB_RELEASE = "2026.12.16.2";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -2648,18 +2648,42 @@ let reviewPaused = reducedMotion.matches;
 let reviewVisible = false;
 let reviewLoading = false;
 let reviewItems = [];
+const TEAM_REVIEW_PREFIXES = ["Prueba interna ·", "Ejemplo del equipo ·"];
+const TEAM_REVIEW_FILL_TARGET = 5;
+const REVIEW_ROLE_ICONS = {
+  Remitente: "M3 11.5 21 3l-8.5 18-2.1-7.4L3 11.5Zm7.4 2.1L21 3",
+  Destinatario: "M12 3v10m-4-4 4 4 4-4M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"
+};
 
-function reviewCard({ role, stars, comment }) {
+function reviewCard({ role, stars, comment, example }) {
   const card = document.createElement("figure");
   card.className = "card glass-surface review-card";
   const byline = document.createElement("figcaption");
   byline.className = "review-byline";
-  const rating = document.createElement("span");
-  rating.className = "review-stars";
-  rating.setAttribute("role", "img");
-  rating.setAttribute("aria-label", stars + " de 5 estrellas");
-  rating.textContent = "★".repeat(stars) + "☆".repeat(5 - stars);
-  byline.append(rating, role);
+  const participant = document.createElement("span");
+  participant.className = "review-participant";
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+  const path = document.createElementNS(icon.namespaceURI, "path");
+  path.setAttribute("d", REVIEW_ROLE_ICONS[role]);
+  icon.append(path);
+  participant.append(icon, role);
+  byline.append(participant);
+  if (example) {
+    const source = document.createElement("span");
+    source.className = "review-source";
+    source.textContent = "Prueba interna";
+    byline.append(source);
+  } else {
+    const rating = document.createElement("span");
+    rating.className = "review-stars";
+    rating.setAttribute("role", "img");
+    rating.setAttribute("aria-label", stars + " de 5 estrellas");
+    rating.textContent = "★".repeat(stars) + "☆".repeat(5 - stars);
+    byline.append(rating);
+  }
   const quote = document.createElement("blockquote");
   quote.textContent = "“" + comment + "”";
   card.append(byline, quote);
@@ -2702,8 +2726,16 @@ function drawReviews() {
       reviewRail.append(copy);
     }
   }
-  const average = count ? (reviewItems.reduce((sum, item) => sum + item.stars, 0) / count).toFixed(1).replace(".", ",") : "";
-  summary.textContent = count ? average + " de 5 · " + (count === 1 ? "1 reseña publicada" : count + " reseñas recientes") : "";
+  const customerItems = reviewItems.filter(item => !item.example);
+  const customerCount = customerItems.length;
+  const hasExamples = customerCount < count;
+  const title = hasExamples ? "Reseñas y pruebas" : "Reseñas de clientes";
+  $("reviews-heading").textContent = $("reviews-list-title").textContent = title;
+  reviewRail.setAttribute("aria-label", title + ". Desliza para leer más");
+  const average = customerCount
+    ? (customerItems.reduce((sum, item) => sum + item.stars, 0) / customerCount).toFixed(1).replace(".", ",") : "";
+  summary.textContent = customerCount
+    ? average + " de 5 · " + (customerCount === 1 ? "1 reseña publicada" : customerCount + " reseñas recientes") : "";
   if (previewMode) summary.textContent = "Ejemplos ficticios · Solo vista previa";
   syncReviewMotion();
 }
@@ -2718,9 +2750,24 @@ async function loadCustomerReviews() {
       { role: "Remitente", stars: 4, comment: "Ejemplo de atención. Me ayudaron a encontrar el comprobante." }
     ] } : await postAppsScript({ action: "listReviews" }, 12000);
     if (!result?.ok || !Array.isArray(result.reviews)) throw new Error();
-    reviewItems = result.reviews.filter(({ role, stars, comment }) =>
+    const publicItems = result.reviews.filter(({ role, stars, comment }) =>
       ["Remitente", "Destinatario"].includes(role) && Number.isInteger(stars) && stars >= 1 && stars <= 5 &&
       typeof comment === "string" && comment.length <= 240);
+    const examples = [];
+    const customerItems = [];
+    for (const item of publicItems) {
+      const comment = item.comment.trim();
+      if (!comment) continue;
+      const prefix = TEAM_REVIEW_PREFIXES.find(value => comment.startsWith(value));
+      if (prefix) {
+        const exampleText = comment.slice(prefix.length).trim();
+        if (exampleText) examples.push({ ...item, comment: exampleText, example: true });
+      } else {
+        customerItems.push(item);
+      }
+    }
+    const remaining = Math.max(0, TEAM_REVIEW_FILL_TARGET - customerItems.length);
+    reviewItems = [...customerItems, ...examples.slice(0, remaining)];
     drawReviews();
   } catch {
     // Las reseñas no condicionan el inicio de sesión ni las transferencias.

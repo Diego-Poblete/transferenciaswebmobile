@@ -540,6 +540,18 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .reviews-rail .review-card { flex: 0 0 86%; }
 .reviews-rail .review-card:only-child { flex-basis: 100%; }
 .review-byline { margin-bottom: 0.72rem; color: var(--text-secondary); font-size: 0.875rem; }
+.review-participant { display: inline-flex; gap: 0.42rem; align-items: center; color: var(--text-primary); font-weight: 680; }
+.review-participant svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  fill: none;
+  stroke: var(--amber-light);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.review-source { color: var(--text-secondary); font-size: 0.78rem; }
 .review-stars { color: var(--amber-gold); font-size: 1.1rem; letter-spacing: 0.09em; }
 .review-card blockquote { margin: 0; font-size: 0.98rem; line-height: 1.5; }
 .reviews-rail blockquote {
