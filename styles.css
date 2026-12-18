@@ -1087,6 +1087,74 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 
 /* El recorte se aplica solo al fondo para mantener libre el desplazamiento de la barra inferior. */
 .wizard { isolation: isolate; position: relative; }
+/* Guirnalda temporal de fin de año. */
+.holiday-garland {
+  position: relative;
+  width: min(100%, 20rem);
+  height: 2.4rem;
+  margin: -0.75rem auto 0.55rem;
+  pointer-events: none;
+}
+.holiday-garland::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1rem;
+  border-bottom: 1px solid var(--amber-line);
+  border-radius: 0 0 50% 50%;
+}
+.holiday-garland__ornament {
+  position: absolute;
+  inset-block-start: var(--garland-hang);
+  inset-inline-start: var(--garland-position);
+  width: 1rem;
+  margin-inline-start: -0.5rem;
+  color: var(--amber-light);
+  transform-origin: center top;
+  animation: holiday-sway 5.2s ease-in-out var(--garland-delay) infinite alternate;
+}
+.holiday-garland__ornament::before {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 0.35rem;
+  margin-inline: auto;
+  background: var(--glass-highlight);
+}
+.holiday-garland__ornament::after {
+  content: "";
+  display: block;
+  width: 0.46rem;
+  height: 0.58rem;
+  margin-inline: auto;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  box-shadow: 0 0 0.55rem var(--amber-ring);
+}
+.holiday-garland__ornament:nth-child(1) { --garland-position: 12%; --garland-hang: 0.8rem; --garland-delay: -1.8s; }
+.holiday-garland__ornament:nth-child(2) { --garland-position: 29%; --garland-hang: 0.95rem; --garland-delay: -3s; }
+.holiday-garland__ornament:nth-child(3) { --garland-position: 50%; --garland-hang: 0.99rem; --garland-delay: -1s; }
+.holiday-garland__ornament:nth-child(4) { --garland-position: 71%; --garland-hang: 0.95rem; --garland-delay: -4.4s; }
+.holiday-garland__ornament:nth-child(5) { --garland-position: 88%; --garland-hang: 0.8rem; --garland-delay: -2.5s; }
+.holiday-garland__ornament:nth-child(even) { color: var(--emerald-text); }
+.holiday-garland__ornament:nth-child(even)::after { box-shadow: 0 0 0.55rem var(--emerald-tint); }
+.holiday-garland__ornament--star { color: var(--amber-gold); }
+.holiday-garland__ornament--star::after {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 64% 34%, 100% 38%, 73% 64%, 81% 100%, 50% 81%, 19% 100%, 27% 64%, 0 38%, 36% 34%);
+}
+.wizard:has(input:focus, select:focus, textarea:focus) .holiday-garland__ornament,
+.motion-paused .holiday-garland__ornament { animation-play-state: paused; }
+@keyframes holiday-sway {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(7deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-garland__ornament { animation: none; }
+}
+
 .wizard-flow {
   position: absolute;
   inset: 0 0 auto;

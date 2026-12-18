@@ -4,7 +4,7 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.17.1** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.18.1** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
 
 ### Reseñas de clientes
 

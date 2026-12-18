@@ -70,6 +70,8 @@ El rol combina texto con un avión de papel para **Remitente** y una bandeja de 
 
 En el formulario, `#wizard-review-toast` aplica la variante lateral sobre la barra de acciones unos cuatro segundos después de comenzar. Reutiliza las tarjetas públicas de reseñas, conserva el foco y permite pulsar los controles de debajo. Es una copia visual y queda fuera del árbol accesible. Se oculta si se abre un diálogo, aparece el teclado móvil o se abandona el formulario. Su animación se desactiva con movimiento reducido.
 
+La guirnalda de fin de año aparece sobre el progreso del formulario. Usa los tonos ámbar y esmeralda, con un balanceo corto que se pausa al editar. Con movimiento reducido permanece estática. `initHolidayGarland()` la muestra del 18 de diciembre de 2026 al 1 de enero de 2027 en la zona horaria de Santiago. Para retirar el código temporal, elimina el bloque `#holiday-garland`, los estilos de la guirnalda y la función con su llamada.
+
 La vista de prueba usa `.card.glass-surface`, un selector `.glass-input` con etiqueta y los botones del sistema. Añade los escenarios nuevos como opciones del selector y reutiliza las vistas reales con datos ficticios.
 
 La portada de acceso presenta las opciones de cuenta y envío como invitado en una `.card.glass-surface`. El registro, el inicio de sesión y la recuperación usan diálogos nativos `.glass-modal`, campos `.glass-input` y mensajes `role="status"`. La vista de prueba abre los mismos diálogos sin conectar con el proveedor de identidad.

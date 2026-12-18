@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.17.1";
+const WEB_RELEASE = "2026.12.18.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -561,6 +561,17 @@ function installGlassMotion() {
 function today() {
   const parts = Object.fromEntries(dateParts.formatToParts(new Date()).map(({ type, value }) => [type, value]));
   return [parts.year, parts.month, parts.day].join("-");
+}
+
+function initHolidayGarland() {
+  const garland = $("holiday-garland");
+  const update = () => {
+    const date = today();
+    garland.hidden = date < "2026-12-18" || date >= "2027-01-02";
+  };
+  update();
+  document.addEventListener("visibilitychange", update);
+  window.addEventListener("pageshow", update);
 }
 
 function populateSelectors() {
@@ -3822,6 +3833,7 @@ $("account-sync-retry").addEventListener("click", () => void saveAccountOrder(ac
 
 
 populateSelectors();
+initHolidayGarland();
 for (const country of Object.values(COUNTRIES)) $("account-prefix").add(new Option(country.flag + " " + country.prefix, country.prefix));
 phoneCountrySelect.addEventListener("change", () => { phonePrefixEdited = true; });
 $("sender-phone").addEventListener("input", () => { phonePrefixEdited = true; });
