@@ -1,6 +1,6 @@
 "use strict";
 
-const WEB_RELEASE = "2026.12.16.3";
+const WEB_RELEASE = "2026.12.17.1";
 const CONFIG = Object.freeze({
   GOOGLE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwwUuyh3W1oryo8MGmNLtBhSjjQXbU8twZYCT6eiBGrwu1i8ncnK8f_EQ0EcrV8qNZMuQ/exec",
   GA_MEASUREMENT_ID: "",
@@ -2597,7 +2597,12 @@ function leaveTracking() {
 function openWizard(reset = false, targetStep = reset ? (accountUser ? 1 : 0) : Math.max(step, accountUser ? 1 : 0)) {
   const resume = !previewMode && !reset && wizard.hidden && !formStarted;
   leaveTracking();
-  if (reset) resetWizard();
+  if (reset) {
+    reviewToastShown = false;
+    reviewToastReadyAt = 0;
+    hideWizardReviewToast();
+    resetWizard();
+  }
   $("auth-gate").hidden = true;
   wizard.hidden = false;
   if (resume && restoreWizardDraft()) {
@@ -2648,7 +2653,10 @@ function showAccess(focus = true) {
 // nunca el número de reseñas ni los elementos accesibles de la lista de lectura.
 const reviewRail = $("reviews-rail");
 let reviewFrame = 0;
-let reviewPaused = reducedMotion.matches;
+let reviewResumeTimer;
+let reviewResumeAt = 0;
+let reviewScrollPosition = 0;
+let reviewPointer = null;
 let reviewVisible = false;
 let reviewLoading = false;
 let reviewLoadAttempted = false;
@@ -2697,23 +2705,34 @@ function reviewCard({ role, stars, comment, example }) {
 
 function syncReviewMotion() {
   cancelAnimationFrame(reviewFrame);
-  const motion = $("reviews-motion");
-  motion.hidden = reducedMotion.matches || reviewItems.length < 2;
-  motion.textContent = reviewPaused ? "Reanudar" : "Pausar";
-  if (motion.hidden || reviewPaused || !reviewVisible || document.hidden ||
-      $("reviews-list").open || $("auth-gate").hidden || reviewRail.matches(":hover, :focus")) return;
-  let last = performance.now();
-  let distance = reviewRail.scrollLeft;
-  const cycle = reviewRail.children[reviewItems.length].getBoundingClientRect().left -
-    reviewRail.firstElementChild.getBoundingClientRect().left;
-  if (!cycle) return;
+  clearTimeout(reviewResumeTimer);
+  const firstCopy = reviewRail.children[reviewItems.length];
+  if (reducedMotion.matches || !firstCopy || !reviewVisible || document.hidden || reviewPointer !== null ||
+      $("reviews-list").open || $("auth-gate").hidden || reviewRail.matches(":focus-visible")) return;
+  const wait = reviewResumeAt - performance.now();
+  if (wait > 0) {
+    reviewResumeTimer = setTimeout(syncReviewMotion, wait);
+    return;
+  }
+  const cycle = firstCopy.getBoundingClientRect().left - reviewRail.firstElementChild.getBoundingClientRect().left;
+  if (cycle <= 0) return;
+  const started = performance.now();
+  let last = started;
+  let distance = reviewRail.scrollLeft % cycle;
   const frame = (now) => {
-    distance = (distance + Math.min(now - last, 80) * 0.024) % cycle;
+    const ramp = Math.min(1, Math.max(0, now - started) / 1400);
+    distance = (distance + Math.max(0, Math.min(now - last, 80)) * 0.024 * ramp ** 2) % cycle;
     last = now;
     reviewRail.scrollLeft = distance;
+    reviewScrollPosition = reviewRail.scrollLeft;
     reviewFrame = requestAnimationFrame(frame);
   };
   reviewFrame = requestAnimationFrame(frame);
+}
+
+function pauseReviewMotion() {
+  reviewResumeAt = performance.now() + 5000;
+  syncReviewMotion();
 }
 
 function drawReviews() {
@@ -2723,7 +2742,7 @@ function drawReviews() {
   $("reviews-empty").hidden = count > 0;
   $("reviews-read").hidden = reviewRail.hidden = !count;
   reviewRail.replaceChildren(...reviewItems.map(reviewCard));
-  reviewRail.scrollLeft = 0;
+  reviewScrollPosition = reviewRail.scrollLeft = 0;
   if (count > 1 && !reducedMotion.matches) {
     for (const card of Array.from(reviewRail.children)) {
       const copy = card.cloneNode(true);
@@ -2786,8 +2805,6 @@ async function loadCustomerReviews() {
 }
 
 const wizardReviewToast = $("wizard-review-toast");
-const REVIEW_TOAST_LAST_SHOWN = "transferencias-express:last-review-toast";
-const REVIEW_TOAST_COOLDOWN = 20 * 60 * 1000;
 let reviewToastShown = false;
 let reviewToastReadyAt = 0;
 let reviewToastTimer;
@@ -2801,37 +2818,32 @@ function hideWizardReviewToast() {
 }
 
 function canShowWizardReviewToast() {
-  if (reviewToastShown || wizard.hidden || step === 0 || document.hidden || submitting ||
-      pendingAttempt || samplePaymentMode || authMailAction || !$("wizard-message").hidden ||
-      !$("lookup-form").hidden || document.querySelector("dialog[open]")) return false;
-  if (!previewMode) {
-    try {
-      const lastShown = Number(localStorage.getItem(REVIEW_TOAST_LAST_SHOWN));
-      if (lastShown && Date.now() - lastShown < REVIEW_TOAST_COOLDOWN) return false;
-    } catch { /* Mantén el límite en memoria si el almacenamiento está bloqueado. */ }
-  }
-  return true;
+  const viewport = window.visualViewport;
+  const keyboardOpen = viewport?.scale === 1 && viewport.height < window.innerHeight * 0.8;
+  return !wizard.hidden && !document.hidden && !keyboardOpen && !submitting &&
+    !pendingAttempt && !samplePaymentMode && !authMailAction && $("wizard-message").hidden &&
+    $("lookup-form").hidden && !document.querySelector("dialog[open]");
 }
 
 function scheduleWizardReviewToast() {
   clearTimeout(reviewToastTimer);
-  if (!wizardReviewToast.hidden) hideWizardReviewToast();
-  if (!canShowWizardReviewToast()) return;
+  if (wizard.hidden) reviewToastReadyAt = 0;
+  if (!canShowWizardReviewToast()) {
+    if (!wizardReviewToast.hidden) hideWizardReviewToast();
+    return;
+  }
+  if (reviewToastShown) return;
+  if (!reviewToastReadyAt) reviewToastReadyAt = Date.now() + (previewMode ? 2000 : 4000);
   if (!reviewLoadAttempted) {
     void loadCustomerReviews();
     return;
   }
   if (reviewLoading || !reviewItems.length) return;
-  if (!reviewToastReadyAt) {
-    reviewToastReadyAt = Date.now() + (previewMode ? 2000 : 25000 + Math.random() * 15000);
-  }
-  const idleMs = previewMode ? 500 : 5000;
-  reviewToastTimer = setTimeout(showWizardReviewToast, Math.max(idleMs, reviewToastReadyAt - Date.now()));
+  reviewToastTimer = setTimeout(showWizardReviewToast, Math.max(0, reviewToastReadyAt - Date.now()));
 }
 
 function showWizardReviewToast() {
-  if (!canShowWizardReviewToast() || !reviewItems.length ||
-      document.activeElement?.matches("input, select, textarea, [contenteditable=true]")) return;
+  if (reviewToastShown || !canShowWizardReviewToast() || !reviewItems.length) return;
   const item = reviewItems[Math.floor(Math.random() * reviewItems.length)];
   const card = reviewCard(previewMode ? { ...item, example: true } : item);
   if (previewMode) card.querySelector(".review-source").textContent = "Vista previa";
@@ -2839,10 +2851,6 @@ function showWizardReviewToast() {
   wizardReviewToast.replaceChildren(card);
   wizardReviewToast.hidden = false;
   reviewToastShown = true;
-  if (!previewMode) {
-    try { localStorage.setItem(REVIEW_TOAST_LAST_SHOWN, String(Date.now())); }
-    catch { /* El aviso seguirá limitado a una vez en la página actual. */ }
-  }
   reviewToastHideTimer = setTimeout(() => {
     if (reducedMotion.matches) hideWizardReviewToast();
     else {
@@ -2855,8 +2863,7 @@ function showWizardReviewToast() {
 for (const event of ["focusin", "focusout", "close", "visibilitychange"]) {
   document.addEventListener(event, scheduleWizardReviewToast, true);
 }
-window.addEventListener("pointerdown", scheduleWizardReviewToast, { passive: true });
-window.addEventListener("scroll", scheduleWizardReviewToast, { passive: true });
+window.visualViewport?.addEventListener("resize", scheduleWizardReviewToast);
 
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(([entry]) => {
@@ -2864,15 +2871,36 @@ if ("IntersectionObserver" in window) {
     syncReviewMotion();
   }).observe(reviewRail);
 } else reviewVisible = true;
-for (const event of ["mouseenter", "mouseleave", "focus", "blur"]) reviewRail.addEventListener(event, syncReviewMotion);
-reviewRail.addEventListener("pointerdown", () => { reviewPaused = true; syncReviewMotion(); });
+reviewRail.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary) return;
+  reviewPointer = event.pointerId;
+  pauseReviewMotion();
+});
+for (const event of ["pointerup", "pointercancel"]) {
+  window.addEventListener(event, ({ pointerId }) => {
+    if (reviewPointer !== pointerId) return;
+    reviewPointer = null;
+    pauseReviewMotion();
+  });
+}
+window.addEventListener("blur", () => {
+  if (reviewPointer === null) return;
+  reviewPointer = null;
+  pauseReviewMotion();
+});
+for (const event of ["wheel", "focus", "blur", "click"]) {
+  reviewRail.addEventListener(event, pauseReviewMotion, { passive: true });
+}
+reviewRail.addEventListener("scroll", () => {
+  if (reviewScrollPosition === reviewRail.scrollLeft) return;
+  reviewScrollPosition = reviewRail.scrollLeft;
+  pauseReviewMotion();
+}, { passive: true });
 document.addEventListener("visibilitychange", syncReviewMotion);
 window.addEventListener("resize", syncReviewMotion);
 reducedMotion.addEventListener?.("change", () => {
-  reviewPaused = reducedMotion.matches;
   if (reviewItems.length) drawReviews();
 });
-$("reviews-motion").addEventListener("click", () => { reviewPaused = !reviewPaused; syncReviewMotion(); });
 $("reviews-read").addEventListener("click", () => {
   $("reviews-cards").replaceChildren(...reviewItems.map(reviewCard));
   $("reviews-list").showModal();
@@ -4355,6 +4383,7 @@ function startApp() {
     }
   }
   syncAccountControls();
+  scheduleWizardReviewToast();
   if (callback) {
     void finishAuthCallback({ code, flowId, recovery, failed }).then(initCustomerAuth);
   } else void initCustomerAuth();

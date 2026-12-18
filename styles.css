@@ -525,7 +525,6 @@ input.amount-input:focus { box-shadow: var(--focus-ring); }
 .reviews-heading { margin-bottom: 0.7rem; }
 .reviews-heading h2, #feedback-heading { font-size: 1.125rem; letter-spacing: -0.025em; }
 #reviews-summary:not(:empty) { margin-top: 0.32rem; }
-#reviews-motion { font-size: 0.82rem; padding-inline: 0.75rem; }
 .reviews-rail {
   display: flex;
   gap: 0.75rem;

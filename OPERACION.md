@@ -4,11 +4,11 @@ La planilla operativa contiene **Pruebas_Solicitudes** e **Incidentes_WEB**. Los
 
 ## Verifica la versión publicada
 
-La web de esta versión muestra **Versión web 2026.12.16.3** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
+La web de esta versión muestra **Versión web 2026.12.17.1** en el pie. Para revisar las etapas del seguimiento, abre una vista previa de la hoja de pruebas o la [vista previa de transferencia enviada](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada).
 
 ### Reseñas de clientes
 
-1. Abre la [portada de demostración](https://transferenciaswebmobile.pages.dev/?preview=acceso) para ver el carrusel con ejemplos identificados. Prueba **Pausar**, **Reanudar** y **Leer reseñas**. Puedes simular el envío de una opinión como [remitente](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada) o [destinatario](https://transferenciaswebmobile.pages.dev/?preview=resena-destinatario). Estas vistas no escriben en Google Sheets.
+1. Abre la [portada de demostración](https://transferenciaswebmobile.pages.dev/?preview=acceso) para ver el carrusel con ejemplos identificados. Toca o desliza una tarjeta para pausarlo. Transcurridos cinco segundos sin interacción con el carrusel, se reanuda de forma gradual. Usa **Leer reseñas** para ver los comentarios completos. Puedes simular el envío de una opinión como [remitente](https://transferenciaswebmobile.pages.dev/?preview=transferencia-enviada) o [destinatario](https://transferenciaswebmobile.pages.dev/?preview=resena-destinatario). Estas vistas no escriben en Google Sheets.
 2. En un envío real, al llegar a **3 - Transferencia enviada**, abre el seguimiento privado o pulsa **Actualizar estado**. La página visible también comprueba el cierre una vez por minuto hasta 15 veces, sin interrumpir la carga de un archivo. El remitente puede dejar de 1 a 5 estrellas y un comentario de hasta 240 caracteres. Si cierra la ventana, puede usar **Dejar una reseña**.
 3. En **Tu experiencia**, pulsa **Crear invitación al destinatario** y luego **Compartir invitación** o **Copiar invitación**. Envía ese enlace exclusivamente a la persona que recibió el dinero. No compartas el enlace de seguimiento. Quien tenga la invitación puede opinar una sola vez, sin ver el envío. El enlace dura siete días y crear otro invalida el enlace manual anterior. El enlace manual y el de WhatsApp permiten una sola opinión en total por destinatario. No se comprueba su identidad.
 4. En [Reseñas](https://docs.google.com/spreadsheets/d/1Fe6HYz6u0AYAB7srXBEOiegpqOo1qMZyMzUuiaqJ0P8/edit#gid=2124464403), revisa **E · Comentario**. Si **F · Autoriza publicación** dice **NO**, el comentario se conserva como privado. No edites el consentimiento. Si dice **SI**, comienza en **PENDIENTE**. Comprueba que no contenga nombres, teléfonos, datos bancarios ni información personal. Aplica el mismo criterio a opiniones positivas y negativas.
@@ -36,9 +36,9 @@ Después de guardar la fila, recarga la portada. Las reseñas de clientes aparec
 
 ### Ver reseñas durante el formulario
 
-Con la web **2026.12.16.3** publicada, una tarjeta al azar de **Reseñas** aparece desde la derecha en el paso **Transferencia** o **Destinatario**. Esto funciona para invitados y usuarios con sesión iniciada. En cada visita puede aparecer una vez, tras esperar entre 25 y 40 segundos y encontrar cinco segundos sin interacción. Dura siete segundos y vuelve a quedar disponible en otra visita al cabo de 20 minutos en el mismo navegador.
+Con la web **2026.12.17.1** publicada, una tarjeta al azar de **Reseñas** aparece desde la derecha unos cuatro segundos después de comenzar el formulario, tanto para invitados como para usuarios con sesión iniciada. Se muestra una vez al iniciar y dura siete segundos. Si hay un diálogo, un teclado móvil abierto o las reseñas siguen cargando, el aviso espera hasta que el formulario esté disponible.
 
-Para comprobarla rápido, abre la vista previa de cotización y espera unos dos segundos. Esta vista usa datos ficticios y no consume el intervalo del formulario real. [Abrir vista previa de cotización](https://transferenciaswebmobile.pages.dev/?preview=cotizacion)
+Para comprobarla rápido, abre la vista previa del primer paso y espera unos dos segundos. Esta vista usa datos ficticios. [Abrir vista previa del formulario](https://transferenciaswebmobile.pages.dev/?preview=remitente)
 
 El archivo local `docs/animations-preview.html` conserva las opciones **Reseña desde la derecha** y **Reseña desde arriba**. En **Quién está usando la app** puedes alternar entre invitado y sesión iniciada.
 
